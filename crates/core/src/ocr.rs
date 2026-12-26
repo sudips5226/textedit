@@ -834,6 +834,16 @@ pub fn split_marks(words: Vec<OcrWord>) -> (Vec<OcrWord>, Vec<Rect>) {
 /// so it can run on worker threads.
 pub fn process_scan(engine: &mut OcrEngine, raw: &mut RawPage, img: DynamicImage, dpi: f32, opts: &crate::extract::ExtractOptions, straighten: bool) -> anyhow::Result<ScanReport> {
     let (img, words, report) = recognize_upright(engine, img, dpi, straighten)?;
+    if words.is_empty() && report.quarter_turns == 0 {
+        // Nothing to read: the page is a picture (a photograph, a drawing,
+        // a page too small to read). Its pictures stay as they are, with no
+        // text to replace them and no rulings to find in them; only its
+        // text layer goes, as on any page OCR reads.
+        raw.glyphs.clear();
+        raw.equations.clear();
+        raw.ocr = true;
+        return Ok(report);
+    }
     if report.quarter_turns != 0 {
         if report.quarter_turns % 2 == 1 {
             std::mem::swap(&mut raw.width, &mut raw.height);

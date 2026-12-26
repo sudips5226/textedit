@@ -819,6 +819,35 @@ fn ocr_straightens_turned_and_skewed_scans() {
 }
 
 #[test]
+fn a_picture_ocr_cannot_read_stays() {
+    use pdf2word_core::model::{ImageData, RawImage, RawPage, Rect};
+    use pdf2word_core::ocr::{process_scan, OcrEngine, OcrSettings};
+
+    let Ok(mut engine) = OcrEngine::new(OcrSettings::default()) else { return };
+    // Pages that are pictures: a photograph (soft shading, no letters), and
+    // a picture on a page too small to read (as ImageMagick makes them).
+    for (side, px) in [(200.0, 300), (3.84, 16)] {
+        let shade = |x: u32, y: u32| image::Rgb([(x * 255 / px) as u8, 120, (y * 255 / px) as u8]);
+        let picture = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(px, px, shade));
+        let mut png = Vec::new();
+        picture.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let bytes: std::sync::Arc<[u8]> = png.into();
+        let photo = RawImage { bbox: Rect::new(0.0, 0.0, side, side), data: ImageData { bytes: bytes.clone(), ext: "png", px_width: px, px_height: px }, behind_text: false, overlay: false, vector: None, alt: None };
+        let mut raw = RawPage { width: side, height: side, images: vec![photo], ..Default::default() };
+        // The page as rendered for OCR at 300 dpi.
+        let dpi = 300.0;
+        let n = ((side * dpi / 72.0).round() as u32).max(1);
+        let rendering = picture.resize_exact(n, n, image::imageops::FilterType::Triangle);
+        let opts = pdf2word_core::extract::ExtractOptions { extract_images: true, ..Default::default() };
+        process_scan(&mut engine, &mut raw, rendering, dpi, &opts, true).unwrap();
+        assert!(raw.glyphs.is_empty());
+        assert_eq!(raw.images.len(), 1, "the picture left the page ({side} pt)");
+        assert!(std::sync::Arc::ptr_eq(&raw.images[0].data.bytes, &bytes), "the picture was replaced ({side} pt)");
+        assert!(raw.rules.is_empty(), "{:?}", raw.rules);
+    }
+}
+
+#[test]
 fn signatures_stamps_and_handwriting_stay_pictures() {
     use pdf2word_core::model::RawPage;
     use pdf2word_core::ocr::{process_scan, OcrEngine, OcrSettings};
