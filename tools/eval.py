@@ -240,6 +240,22 @@ def page_count(pdf, pages=None):
     return int(m.group(1)) if m else 0
 
 
+def docx_digest(path):
+    """A fingerprint of a DOCX's contents (its parts, not the zip's own bytes):
+    the same conversion gives the same fingerprint on every machine."""
+    h = hashlib.sha256()
+    with zipfile.ZipFile(path) as z:
+        for n in sorted(z.namelist()):
+            h.update(n.encode() + b"\0" + z.read(n) + b"\0")
+    return h.hexdigest()[:16]
+
+
+def renderer_version():
+    out = subprocess.run(["soffice", "--version"], capture_output=True, text=True, errors="replace").stdout.strip()
+    m = re.match(r"(LibreOffice \S+)", out)
+    return m.group(1) if m else (out or "unknown")
+
+
 # ---------------------------------------------------------------- run
 
 
@@ -252,7 +268,11 @@ def cmd_run(args):
     modes = args.modes.split(",")
     docs = [d for d in load_corpus() if not args.only or args.only in d["name"]]
     docs_by_name = {d["name"]: d for d in docs}
-    env = dict(os.environ)
+    # The fonts the converter sees are fixed (see TRIAL_FONT_DIRS), so a
+    # conversion gives the same DOCX on every machine and a change in it is
+    # a change in the converter.
+    env = trial_env()
+    renderer = renderer_version()
     results = []
     for d in docs:
         src = doc_path(d)
@@ -301,6 +321,8 @@ def cmd_run(args):
         _, order = text_scores(orig_text, docx_text(r["_docx"]))
         po, pc = page_count(src, pages), page_count(conv_pdf)
         r.update(
+            digest=docx_digest(r["_docx"]),
+            renderer=renderer,
             visual=visual_score(oi, ci),
             text_f1=f1,
             order=order,
@@ -357,19 +379,30 @@ def write_reports(results, out):
 
 
 def cmd_compare(args):
+    """Score drops beyond the tolerance fail, unless the DOCX is the same as
+    the baseline's (same fingerprint): then only the renderer changed
+    (another LibreOffice version or its fonts), and the drop is reported
+    without failing."""
     cur = {(r["name"], r["mode"]): r for r in json.loads(Path(args.results).read_text())}
     base = {(r["name"], r["mode"]): r for r in json.loads(Path(args.baseline).read_text())}
-    problems = []
+    problems, drift, same = [], [], 0
     for k, b in base.items():
         c = cur.get(k)
         if c is None:
             continue
+        unchanged = bool(b.get("digest")) and b.get("digest") == c.get("digest")
+        same += unchanged
         if b.get("ok") and not c.get("ok"):
             problems.append(f"{k}: now fails ({c.get('error')})")
         elif b.get("ok") and c.get("score", 0) < b.get("score", 0) - args.tolerance:
-            problems.append(f"{k}: score {b['score']:.3f} → {c['score']:.3f}")
+            (drift if unchanged else problems).append(f"{k}: score {b['score']:.3f} → {c['score']:.3f}")
     better = [k for k, c in cur.items() if k in base and c.get("score", 0) > base[k].get("score", 0) + args.tolerance]
-    print(f"{len(better)} improved, {len(problems)} regressed (tolerance {args.tolerance})")
+    renderers = lambda rs: sorted({r.get("renderer", "unknown") for r in rs.values() if r.get("ok")})
+    print(f"baseline rendered with {', '.join(renderers(base))}; this run with {', '.join(renderers(cur))}")
+    print(f"{same} of {len(base)} DOCX files are the same as the baseline's")
+    print(f"{len(better)} improved, {len(problems)} regressed, {len(drift)} dropped with the same DOCX (tolerance {args.tolerance})")
+    for p in drift:
+        print("  RENDERER", p)
     for p in problems:
         print("  REGRESSION", p)
     sys.exit(1 if problems else 0)

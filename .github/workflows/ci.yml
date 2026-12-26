@@ -57,12 +57,13 @@ jobs:
           name: app-screenshots
           path: eval/report/ui
 
-  # Conversion quality on real PDFs (see tools/eval.py): converts the corpus,
-  # renders the DOCX files with LibreOffice and compares with eval/baseline.json.
-  # That comparison is informational: LibreOffice versions differ between
-  # machines, so a drop is reported (and the report uploaded) without failing
-  # the build. The edit trials only use fonts from the packages installed
-  # below, so their results are the same on every run and a regression fails it.
+  # Conversion quality on real PDFs (see tools/eval.py): converts the corpus
+  # with the fonts of the packages installed below only, renders the DOCX
+  # files with LibreOffice and compares with eval/baseline.json. A score drop
+  # fails the build when the DOCX changed; with the same DOCX as the
+  # baseline's (its fingerprint), the drop is LibreOffice's and is only
+  # reported. The edit trials use the same fonts, so their results are the
+  # same on every run and a regression fails it too.
   quality:
     runs-on: ubuntu-24.04
     steps:
@@ -88,7 +89,6 @@ jobs:
           PDFIUM_DYNAMIC_LIB_PATH: ${{ github.workspace }}/pdfium
         run: python3 -W ignore tools/eval.py run --bin target/release/pdf2word
       - name: Compare with the baseline
-        continue-on-error: true
         run: python3 tools/eval.py compare eval/report/results.json eval/baseline.json --tolerance 0.05
       # Edit quality: a fixed set of edits on every document, each checked
       # for changes outside the edit and read back (see eval/edit-baseline.json).

@@ -1007,8 +1007,14 @@ python3 tools/eval.py run --bin target/release/pdf2word     # report in eval/rep
 python3 tools/eval.py compare eval/report/results.json eval/baseline.json
 ```
 
-The CI runs it on every push and reports drops against `eval/baseline.json`
-(informational, since LibreOffice versions differ between machines).
+The CI runs it on every push and compares with `eval/baseline.json`. The
+converter only sees the fonts of a fixed set of packages (the folders in
+`TRIAL_FONT_DIRS`, the same as the edit trials), so a document converts to
+the same DOCX on every machine, and each result keeps a fingerprint of its
+DOCX and the LibreOffice version that rendered it. A score that drops more
+than the tolerance fails the build when the DOCX changed; when the DOCX is
+the same as the baseline's, the drop comes from LibreOffice (another version
+or its fonts) and is reported as such without failing.
 
 The words of the original are the PDF's own text, with two exceptions:
 
@@ -1105,8 +1111,10 @@ python3 tools/bench.py compare eval/report/bench.json eval/bench-baseline.json
 geotopo-book (117 pages, 5 MB, from the corpus) and on the same book joined
 ten times (1,170 pages, 55 MB), and counts the memory each step allocates
 beyond what is already held (the Rust side: lopdf's objects, layouts, the
-document written; PDFium's own memory only shows in the peak). The figures
-below are from one Linux machine (4 cores):
+document written; PDFium's own memory only shows in the peak). The steps
+other than converting are timed three times and keep their best time
+(`--best-of`), so one slow moment of a shared machine does not fail the
+check. The figures below are from one Linux machine (4 cores):
 
 | step | book | ten books | memory (ten books) |
 |---|---|---|---|
