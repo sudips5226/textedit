@@ -413,8 +413,12 @@ start and end of the line are kept as they were too.
   family if installed, else the installed font that **looks most like it**,
   compared by the widths of its letters (so metric-compatible clones such
   as Liberation Sans for Arial come first), its weight, x-height and cap
-  height, and whether it is italic, serif or monospaced; then a generic
-  serif/sans/monospace font, then any font with the letters. The app says
+  height, and whether it is italic, serif or monospaced (a font that does
+  not say it is monospaced is known by its name or its letters all being as
+  wide; when the PDF's font draws none of the letters compared, as a font
+  for Arabic only, a font of unknown kind counts as farther); then a generic
+  serif/sans/monospace font, then any font with the letters, those of the
+  same kind first. The app says
   when this happens, and `edit::check_glyphs()` tells before editing which
   characters of a new text the font lacks and which font would show them. Shaped
   (kerning, ligatures, Arabic joining, Indic scripts) and embedded as a

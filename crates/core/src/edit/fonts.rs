@@ -619,13 +619,14 @@ pub(crate) fn fallback_font(family: &str, base: &str, bold: bool, italic: bool, 
             return Some((name.to_string(), f));
         }
     }
-    // Anything installed that has the glyphs (CJK, Arabic, …), the
-    // script's own fonts first.
+    // Anything installed that has the glyphs (CJK, Arabic, …): the
+    // script's own fonts first, then those of the same kind (serif, sans or
+    // monospaced), then those named for no kind.
     let mut families = crate::metrics::installed_families();
     let script_hint = script_family_hint(text);
     families.sort_by_key(|f| {
         let hinted = script_hint.iter().any(|h| f.contains(h));
-        (!hinted, !(f.contains("noto") || f.contains("dejavu")), f.len())
+        (!hinted, kinship(generic, f), !(f.contains("noto") || f.contains("dejavu")), f.len())
     });
     for name in families {
         if !tried.insert(name.clone()) {
@@ -636,6 +637,22 @@ pub(crate) fn fallback_font(family: &str, base: &str, bold: bool, italic: bool, 
         }
     }
     None
+}
+
+/// How far an installed family is from the kind of font wanted ("serif",
+/// "sans" or "mono"): 0 the same kind, 1 named for no kind, 2 another kind.
+fn kinship(wanted: &str, family: &str) -> u8 {
+    let kind = match crate::fonts::generic_of(family) {
+        crate::model::Generic::Mono => "mono",
+        crate::model::Generic::Serif => "serif",
+        crate::model::Generic::Sans => "sans",
+        crate::model::Generic::Unknown => return 1,
+    };
+    if kind == wanted {
+        0
+    } else {
+        2
+    }
 }
 
 /// Installed fonts with the same letter widths as a common font family
@@ -1308,5 +1325,15 @@ mod tests {
         assert_eq!(subset_tag("x").len(), 6);
         let cmap = String::from_utf8(to_unicode_cmap(&[(3, "fi".into())])).unwrap();
         assert!(cmap.contains("<0003> <00660069>"));
+    }
+
+    #[test]
+    fn fallbacks_of_the_same_kind_first() {
+        assert_eq!(kinship("serif", "freeserif"), 0);
+        assert_eq!(kinship("serif", "amiri"), 1);
+        assert_eq!(kinship("serif", "freemono"), 2);
+        assert_eq!(kinship("serif", "ipagothic"), 2);
+        assert_eq!(kinship("mono", "dejavu sans mono"), 0);
+        assert_eq!(kinship("sans", "freesans"), 0);
     }
 }

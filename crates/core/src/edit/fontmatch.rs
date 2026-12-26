@@ -55,8 +55,10 @@ impl FontSig {
         match (self.serif, other.serif) {
             (Some(a), Some(b)) if a != b => d += 0.6,
             // A class is wanted and the font's is not known (fonts named
-            // for neither, often for another script).
-            (Some(_), None) if !self.ink.is_empty() => d += 0.3,
+            // for neither, often for another script): it counts when there
+            // is little else to go by, a scan's ink or a font without the
+            // letters to compare (one that only draws Arabic).
+            (Some(_), None) if !self.ink.is_empty() || common.len() < 5 => d += 0.3,
             _ => {}
         }
         if self.mono != other.mono {
@@ -188,15 +190,24 @@ fn sig_of_face(face: &ttf_parser::Face, family: &str) -> FontSig {
     FontSig {
         ink,
         x_over_cap,
-        widths,
         weight: Some(face.weight().to_number() as f64),
         x_height: face.x_height().map(|v| v as f64 / upem),
         cap_height: face.capital_height().map(|v| v as f64 / upem),
         italic: face.is_italic(),
         serif,
-        mono: face.is_monospaced(),
+        // The flag is not always set (FreeMono's is not): the name, or
+        // letters all as wide as one another, tell too.
+        mono: face.is_monospaced() || crate::fonts::generic_of(family) == crate::model::Generic::Mono || same_widths(&widths),
+        widths,
         stretch: Some(face.width().to_number()),
     }
+}
+
+/// The letters all have the same advance width: a monospaced font.
+fn same_widths(widths: &HashMap<char, f64>) -> bool {
+    let letters: Vec<f64> = widths.iter().filter(|(c, _)| c.is_ascii_alphabetic()).map(|(_, w)| *w).collect();
+    let (lo, hi) = letters.iter().fold((f64::MAX, 0.0f64), |(lo, hi), w| (lo.min(*w), hi.max(*w)));
+    letters.len() >= 20 && hi - lo <= 0.01 * hi
 }
 
 /// Capitals and small letters with flat tops and bottoms: their ink is as
@@ -356,6 +367,36 @@ mod tests {
         let bold = FontSig { weight: Some(700.0), ..same.clone() };
         assert!(narrow.distance(&same) < narrow.distance(&wide));
         assert!(narrow.distance(&same) < narrow.distance(&bold));
+    }
+
+    #[test]
+    fn monospaced_by_letter_widths() {
+        let even: HashMap<char, f64> = SAMPLE.chars().map(|c| (c, 0.6)).collect();
+        let mut uneven = even.clone();
+        uneven.insert('i', 0.28);
+        assert!(same_widths(&even));
+        assert!(!same_widths(&uneven));
+        // Too few letters to tell.
+        assert!(!same_widths(&"abc".chars().map(|c| (c, 0.6)).collect()));
+        // FreeMono does not set the monospaced flag; its letters tell.
+        if let Ok(data) = std::fs::read("/usr/share/fonts/truetype/freefont/FreeMono.ttf") {
+            let face = ttf_parser::Face::parse(&data, 0).unwrap();
+            assert!(!face.is_monospaced());
+            assert!(sig_of_face(&face, "Some Family").mono);
+        }
+    }
+
+    #[test]
+    fn a_font_of_another_kind_is_not_taken_for_lack_of_letters() {
+        // A serif font that only draws Arabic (WeasyPrint's subset of Times
+        // New Roman): no letters to compare widths with.
+        let like = FontSig { weight: Some(400.0), cap_height: Some(0.427), serif: Some(true), ..Default::default() };
+        let freemono = FontSig { weight: Some(400.0), x_height: Some(0.417), cap_height: Some(0.563), mono: true, ..Default::default() };
+        let freeserif = FontSig { weight: Some(400.0), x_height: Some(0.45), cap_height: Some(0.662), serif: Some(true), ..Default::default() };
+        assert!(like.distance(&freeserif) < like.distance(&freemono));
+        // Not even when its class is unknown and its capitals are closer.
+        let unknown = FontSig { mono: false, ..freemono };
+        assert!(like.distance(&freeserif) < like.distance(&unknown), "{} {}", like.distance(&freeserif), like.distance(&unknown));
     }
 
     #[test]
