@@ -10,6 +10,10 @@
 same book joined ten times (1,170 pages, 55 MB): opening a page for
 editing, turning pages, editing a line, searching, converting.
 
+The steps other than converting are timed three times (`--best-of`) and
+keep their best time, so a moment's slowness of a shared machine does not
+count; conversions take seconds and are timed once.
+
 `compare` looks at how each step grows from the book to the ten books. The
 growth does not depend on the machine, unlike the times themselves: a step
 that grew much faster than in the baseline (a page that reads the whole
@@ -54,15 +58,28 @@ MEMORY_TOLERANCE = 1.5
 MEMORY_SLACK = 20
 
 
+def measure(args, repeat, convert):
+    cmd = [args.bench, str(args.file), "--repeat", str(repeat), "--convert", convert, "--json"]
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.exit(f"{' '.join(cmd)} failed:\n{p.stderr}")
+    return json.loads(p.stdout.strip().splitlines()[-1])
+
+
 def run(args):
     out = {}
     for r in RUNS:
-        cmd = [args.bench, str(args.file), "--repeat", str(r["repeat"]), "--convert", r["convert"], "--json"]
         print("…", r["name"], flush=True)
-        p = subprocess.run(cmd, capture_output=True, text=True)
-        if p.returncode != 0:
-            sys.exit(f"{' '.join(cmd)} failed:\n{p.stderr}")
-        out[r["name"]] = json.loads(p.stdout.strip().splitlines()[-1])
+        res = measure(args, r["repeat"], r["convert"])
+        # The quick steps (opening, turning pages, editing, searching) are
+        # timed again and keep their best time: on a shared machine one of
+        # them can take twice as long once. Conversions take seconds and are
+        # timed once; memory does not depend on the run.
+        for _ in range(args.best_of - 1):
+            for step, t in measure(args, r["repeat"], "none")["steps"].items():
+                if step in res["steps"]:
+                    res["steps"][step] = min(res["steps"][step], t)
+        out[r["name"]] = res
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n")
     table(out, None)
@@ -153,6 +170,7 @@ def main():
     r.add_argument("--bench", default=str(ROOT / "target" / "release" / "examples" / "bench"))
     r.add_argument("--file", default=str(BOOK))
     r.add_argument("--out", default=str(REPORT))
+    r.add_argument("--best-of", type=int, default=3, help="time the quick steps this many times and keep the best")
     c = sub.add_parser("compare")
     c.add_argument("new")
     c.add_argument("base")
