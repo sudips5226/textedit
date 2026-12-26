@@ -71,8 +71,10 @@ jobs:
       - name: Install Tesseract, LibreOffice and Poppler
         run: |
           sudo apt-get update
+          # tesseract-ocr: the command that reads the reference text of
+          # pages whose own text layer is broken (eval/corpus.json "ocr_pages").
           sudo apt-get install -y --no-install-recommends \
-            libtesseract-dev libleptonica-dev tesseract-ocr-eng \
+            libtesseract-dev libleptonica-dev tesseract-ocr tesseract-ocr-eng \
             libreoffice-writer libreoffice-math poppler-utils python3-pil fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea \
             fonts-dejavu-core fonts-freefont-ttf fonts-ipafont-gothic
       - name: Install Rust (the release in rust-toolchain.toml)
