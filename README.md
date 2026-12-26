@@ -1247,7 +1247,8 @@ notes, all comments).
   capitals) become `STYLEREF` fields; others are kept page by page, and in
   continuous mode, where pages are not kept, they are left out. A footer is
   moved towards the page edge where it would otherwise take room the body
-  text needs.
+  text needs. Text repeated on every page is not taken as a header or footer
+  when it is all those pages show (a file of one page turned four ways).
 * **Continuous mode** joins paragraphs on textual evidence (no sentence end,
   lower-case continuation); floating pictures are anchored to the nearest
   paragraph, so they move with the text.

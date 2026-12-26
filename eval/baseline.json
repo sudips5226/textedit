@@ -598,9 +598,9 @@
   "ok": true,
   "error": "",
   "seconds": 0.03,
-  "digest": "dc910aadb8ccf820",
+  "digest": "918a3aec7f9bb5d8",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.1164,
+  "visual": 0.1767,
   "text_f1": 0.0,
   "order": 0.0,
   "pages": 1.0,
@@ -613,7 +613,7 @@
    "arabic-rotated.flow.conv-1.png",
    "arabic-rotated.flow.conv-2.png"
   ],
-  "score": 0.2466
+  "score": 0.2707
  },
  {
   "name": "arabic-rotated",
@@ -622,9 +622,9 @@
   "ok": true,
   "error": "",
   "seconds": 0.03,
-  "digest": "6c23fff98afeb332",
+  "digest": "45ba63fba07afec0",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.1164,
+  "visual": 0.1711,
   "text_f1": 0.0,
   "order": 0.0,
   "pages": 1.0,
@@ -637,7 +637,7 @@
    "arabic-rotated.exact.conv-1.png",
    "arabic-rotated.exact.conv-2.png"
   ],
-  "score": 0.2466
+  "score": 0.2684
  },
  {
   "name": "libreoffice-link",

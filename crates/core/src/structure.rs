@@ -182,6 +182,20 @@ pub fn extract_headers_footers(raws: &mut [RawPage]) -> ExtractedHeaderFooter {
         per_page.push(items);
     }
     let repeated = |key: &Key, pn: bool| counts.get(key).copied().unwrap_or(0) >= need || (pn && pn_counts.get(&key.0).copied().unwrap_or(0) >= need);
+    // Repeated text is a header or footer beside other content only: pages
+    // that show nothing but the same text (one line on every page, the
+    // pages merely turned differently) keep it as their body.
+    let emptied = per_page
+        .iter()
+        .zip(raws.iter())
+        .filter(|(items, raw)| {
+            let covered: usize = items.iter().filter(|(k, _, pn)| repeated(k, *pn)).map(|(_, p, _)| p.glyphs.len()).sum();
+            !raw.glyphs.is_empty() && covered >= raw.glyphs.len() && raw.images.iter().all(|im| band_of(&im.bbox, raw.height).is_some())
+        })
+        .count();
+    if emptied >= need {
+        return none;
+    }
     let same_line = |a: &Rect, b: &Rect| a.y0.max(b.y0) < a.y1.min(b.y1) - 0.3 * a.height().min(b.height());
     // Text that varies on the line of repeated material: a running title when
     // it is about the size of that material, at most two pieces, on pages of
@@ -1195,6 +1209,37 @@ pub fn assign_styles(pages: &mut [PageLayout], footnotes: &mut [Footnote]) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A page with one line of text per entry: (text, top y).
+    fn page_with_lines(index: usize, lines: &[(&str, f32)]) -> RawPage {
+        let mut raw = RawPage { index, width: 595.0, height: 842.0, ..Default::default() };
+        raw.styles.push(TextStyle { size: 12.0, ..Default::default() });
+        for (text, y) in lines {
+            let mut x = 62.0;
+            for c in text.chars() {
+                if c != ' ' {
+                    raw.glyphs.push(Glyph { ch: c, bbox: Rect::new(x, *y, x + 6.0, y + 12.0), baseline: y + 10.0, style: 0, space_before: false, link: None });
+                }
+                x += 6.0;
+            }
+        }
+        raw
+    }
+
+    #[test]
+    fn a_line_alone_on_every_page_stays_in_the_body() {
+        // The same line at the top of every page and nothing else (a file
+        // whose pages are the same page turned four ways): not a header.
+        let mut raws: Vec<RawPage> = (0..4).map(|i| page_with_lines(i, &[("habibi", 62.0)])).collect();
+        let hf = extract_headers_footers(&mut raws);
+        assert!(hf.header.is_none() && hf.footer.is_none());
+        assert!(raws.iter().all(|r| r.glyphs.len() == 6));
+        // With body text below it, the repeated line is a header.
+        let mut raws: Vec<RawPage> = (0..4).map(|i| page_with_lines(i, &[("Annual report", 40.0), ("Body text of the page", 300.0)])).collect();
+        let hf = extract_headers_footers(&mut raws);
+        assert!(hf.header.is_some());
+        assert!(raws.iter().all(|r| r.glyphs.iter().all(|g| g.bbox.y0 >= 300.0)));
+    }
 
     #[test]
     fn markers() {
