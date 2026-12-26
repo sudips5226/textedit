@@ -171,8 +171,9 @@
   "name": "tam-review",
   "url": "https://raw.githubusercontent.com/mozilla/pdf.js/master/test/pdfs/TAMReview.pdf",
   "pages": null,
-  "notes": "journal article",
-  "sha256": "a6db6d2f5e4f97e1e28a5919a875a40b89e38d0229b33cc023ca4d353f3ab3ec"
+  "notes": "journal article; pages 2-22 have no usable text layer",
+  "sha256": "a6db6d2f5e4f97e1e28a5919a875a40b89e38d0229b33cc023ca4d353f3ab3ec",
+  "ocr_pages": "2-22"
  },
  {
   "name": "alphatrans",

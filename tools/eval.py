@@ -83,17 +83,73 @@ def cmd_fetch(args):
 
 
 def words(text):
-    text = unicodedata.normalize("NFKC", text).replace("­", "").lower()
-    return re.findall(r"\w+", text)
+    """The words of a text, lower case. A word keeps its combining marks
+    (Arabic vowel signs, Hebrew points). Right-to-left words count the same
+    whichever way round a tool returns them: pdftotext gives the letters of
+    Arabic and Hebrew in the order they stand on the page (reversed), Word
+    files hold them in reading order."""
+    text = unicodedata.normalize("NFKC", text).replace("\u00ad", "").lower()
+    out, cur = [], []
+    for c in text + " ":
+        if c.isalnum() or c == "_" or (cur and unicodedata.category(c).startswith("M")):
+            cur.append(c)
+        elif cur:
+            w = "".join(cur)
+            cur = []
+            if any(unicodedata.bidirectional(ch) in ("R", "AL") for ch in w):
+                w = min(w, w[::-1])
+            out.append(w)
+    return out
 
 
-def pdf_text(pdf, pages=None):
-    cmd = ["pdftotext", "-q", "-cropbox"]
+def pdf_text(pdf, pages=None, layout=False):
+    cmd = ["pdftotext", "-q", "-cropbox"] + (["-layout"] if layout else [])
     if pages:
         a, _, b = pages.partition("-")
         cmd += ["-f", a, "-l", b or a]
     out = subprocess.run(cmd + [str(pdf), "-"], capture_output=True, text=True, errors="replace")
     return out.stdout
+
+
+def page_numbers(spec):
+    """'2-22,25' as a set of page numbers."""
+    out = set()
+    for part in filter(None, (p.strip() for p in (spec or "").split(","))):
+        a, _, b = part.partition("-")
+        out.update(range(int(a), int(b or a) + 1))
+    return out
+
+
+def ocr_page(d, pdf, n):
+    """Page `n` read by Tesseract from a 300 dpi rendering, for pages whose own
+    text is unreadable (kept in eval/corpus/reference, by the file's checksum)."""
+    cache = EVAL / "corpus" / "reference" / f"{d['name']}-{d.get('sha256', 'local')[:12]}-p{n}.txt"
+    if cache.exists():
+        return cache.read_text()
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["pdftoppm", "-q", "-gray", "-r", "300", "-png", "-f", str(n), "-l", str(n), str(pdf), f"{tmp}/p"],
+                       capture_output=True, check=True)
+        img = next(Path(tmp).glob("p-*.png"))
+        text = subprocess.run(["tesseract", str(img), "-", "-l", "eng"], capture_output=True, text=True,
+                              errors="replace", check=True).stdout
+    cache.write_text(text)
+    return text
+
+
+def reference_text(d, pdf, pages=None, layout=False):
+    """What a reader sees on the original pages: the PDF's own text, except on
+    the pages listed in the corpus entry's `ocr_pages`, whose text layer is
+    broken (wrong character codes), where the page is read with OCR."""
+    ocr = page_numbers(d.get("ocr_pages"))
+    if not ocr:
+        return pdf_text(pdf, pages, layout)
+    if pages:
+        a, _, b = pages.partition("-")
+        numbers = range(int(a), int(b or a) + 1)
+    else:
+        numbers = range(1, page_count(pdf) + 1)
+    return "\f".join(ocr_page(d, pdf, n) if n in ocr else pdf_text(pdf, str(n), layout) for n in numbers)
 
 
 def docx_text(path):
@@ -158,16 +214,13 @@ def visual_score(orig_imgs, conv_imgs):
     return round(sum(scores) / len(scores), 4) if scores else 0.0
 
 
-def line_breaks(orig_pdf, conv_pdf, pages=None):
-    def lines(pdf, pg):
-        cmd = ["pdftotext", "-q", "-cropbox", "-layout"]
-        if pg:
-            a, _, b = pg.partition("-")
-            cmd += ["-f", a, "-l", b or a]
-        out = subprocess.run(cmd + [str(pdf), "-"], capture_output=True, text=True, errors="replace").stdout
-        return [w for w in (re.findall(r"\w+", l.lower()) for l in out.splitlines()) if len(w) >= 3]
+def line_breaks(orig_layout, conv_pdf):
+    """Share of the original's lines (`orig_layout`: its text laid out) whose
+    break the rendered DOCX reproduces."""
+    def lines(text):
+        return [w for w in (words(l) for l in text.splitlines()) if len(w) >= 3]
 
-    a, b = lines(orig_pdf, pages), lines(conv_pdf, None)
+    a, b = lines(orig_layout), lines(pdf_text(conv_pdf, layout=True))
     ends = Counter((l[-1], len(l)) for l in b)
     hit = 0
     for l in a:
@@ -198,6 +251,7 @@ def cmd_run(args):
     work = Path(tempfile.mkdtemp(prefix="pdf2word-eval-"))
     modes = args.modes.split(",")
     docs = [d for d in load_corpus() if not args.only or args.only in d["name"]]
+    docs_by_name = {d["name"]: d for d in docs}
     env = dict(os.environ)
     results = []
     for d in docs:
@@ -241,7 +295,8 @@ def cmd_run(args):
         ci = render(conv_pdf, out / "img", tag + ".conv")
         # Words a reader sees (headers and footers on every page, page-number fields
         # resolved) from the rendering; reading order from the document's logical text.
-        orig_text = pdf_text(src, pages)
+        doc = docs_by_name[r["name"]]
+        orig_text = reference_text(doc, src, pages)
         f1, _ = text_scores(orig_text, pdf_text(conv_pdf))
         _, order = text_scores(orig_text, docx_text(r["_docx"]))
         po, pc = page_count(src, pages), page_count(conv_pdf)
@@ -252,7 +307,7 @@ def cmd_run(args):
             pages=round(min(po, pc) / max(po, pc), 4) if max(po, pc) else 1.0,
             pages_orig=po,
             pages_conv=pc,
-            lines=line_breaks(src, conv_pdf, pages) if r["mode"] == "flow" else None,
+            lines=line_breaks(reference_text(doc, src, pages, layout=True), conv_pdf) if r["mode"] == "flow" else None,
             thumbs=[p.name for p in (oi[:2] + ci[:2])],
         )
         r["score"] = round(0.4 * r["visual"] + 0.4 * r["text_f1"] + 0.2 * r["pages"], 4)

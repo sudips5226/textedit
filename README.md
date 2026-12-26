@@ -1010,6 +1010,20 @@ python3 tools/eval.py compare eval/report/results.json eval/baseline.json
 The CI runs it on every push and reports drops against `eval/baseline.json`
 (informational, since LibreOffice versions differ between machines).
 
+The words of the original are the PDF's own text, with two exceptions:
+
+* **Pages whose text layer is broken** (the characters are stored as the
+  wrong codes, so every PDF tool reads nonsense) are read with OCR instead.
+  A corpus entry lists them in `ocr_pages` (`"2-22"`); each page is rendered
+  at 300 dpi and read by the `tesseract` command, and the text is kept in
+  `eval/corpus/reference`. The journal article `tam-review` is such a file:
+  without it, a conversion that reads the article correctly would score as
+  wrong.
+* **Right-to-left words** (Arabic, Hebrew) count the same whichever way round
+  a tool returns their letters: pdftotext gives them in the order they stand
+  on the page, Word files in reading order. Vowel signs and points belong to
+  the word they are on.
+
 ### Edit quality
 
 `pdf2word --edit-trials file.pdf…` tries a fixed set of everyday edits on

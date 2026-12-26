@@ -505,9 +505,9 @@
   "notes": "Arabic (WeasyPrint)",
   "ok": true,
   "error": "",
-  "seconds": 0.06,
+  "seconds": 0.19,
   "visual": 0.7068,
-  "text_f1": 0.3333,
+  "text_f1": 0.0,
   "order": 0.0,
   "pages": 1.0,
   "pages_orig": 1,
@@ -517,7 +517,7 @@
    "arabic.flow.orig-1.png",
    "arabic.flow.conv-1.png"
   ],
-  "score": 0.616
+  "score": 0.4827
  },
  {
   "name": "arabic",
@@ -527,7 +527,7 @@
   "error": "",
   "seconds": 0.05,
   "visual": 0.6842,
-  "text_f1": 0.3333,
+  "text_f1": 0.0,
   "order": 0.0,
   "pages": 1.0,
   "pages_orig": 1,
@@ -537,7 +537,7 @@
    "arabic.exact.orig-1.png",
    "arabic.exact.conv-1.png"
   ],
-  "score": 0.607
+  "score": 0.4737
  },
  {
   "name": "arabic-rotated",
@@ -545,9 +545,9 @@
   "notes": "rotated pages",
   "ok": true,
   "error": "",
-  "seconds": 0.06,
+  "seconds": 0.04,
   "visual": 0.1164,
-  "text_f1": 0.3333,
+  "text_f1": 0.0,
   "order": 0.0,
   "pages": 1.0,
   "pages_orig": 4,
@@ -559,7 +559,7 @@
    "arabic-rotated.flow.conv-1.png",
    "arabic-rotated.flow.conv-2.png"
   ],
-  "score": 0.3799
+  "score": 0.2466
  },
  {
   "name": "arabic-rotated",
@@ -567,9 +567,9 @@
   "notes": "rotated pages",
   "ok": true,
   "error": "",
-  "seconds": 0.07,
+  "seconds": 0.05,
   "visual": 0.1164,
-  "text_f1": 0.3333,
+  "text_f1": 0.0,
   "order": 0.0,
   "pages": 1.0,
   "pages_orig": 4,
@@ -581,7 +581,7 @@
    "arabic-rotated.exact.conv-1.png",
    "arabic-rotated.exact.conv-2.png"
   ],
-  "score": 0.3799
+  "score": 0.2466
  },
  {
   "name": "libreoffice-link",
@@ -1006,38 +1006,38 @@
  {
   "name": "tam-review",
   "mode": "flow",
-  "notes": "journal article",
+  "notes": "journal article; pages 2-22 have no usable text layer",
   "ok": true,
   "error": "",
-  "seconds": 13.89,
-  "visual": 0.4374,
-  "text_f1": 0.1941,
-  "order": 0.1257,
-  "pages": 0.6389,
+  "seconds": 11.27,
+  "visual": 0.483,
+  "text_f1": 0.907,
+  "order": 0.8953,
+  "pages": 0.6765,
   "pages_orig": 23,
-  "pages_conv": 36,
-  "lines": 0.2992,
+  "pages_conv": 34,
+  "lines": 0.661,
   "thumbs": [
    "tam-review.flow.orig-01.png",
    "tam-review.flow.orig-02.png",
    "tam-review.flow.conv-01.png",
    "tam-review.flow.conv-02.png"
   ],
-  "score": 0.3804
+  "score": 0.6913
  },
  {
   "name": "tam-review",
   "mode": "exact",
-  "notes": "journal article",
+  "notes": "journal article; pages 2-22 have no usable text layer",
   "ok": true,
   "error": "",
-  "seconds": 23.39,
-  "visual": 0.9401,
-  "text_f1": 0.1986,
-  "order": 0.1237,
-  "pages": 0.8519,
+  "seconds": 12.19,
+  "visual": 0.9414,
+  "text_f1": 0.912,
+  "order": 0.8953,
+  "pages": 0.92,
   "pages_orig": 23,
-  "pages_conv": 27,
+  "pages_conv": 25,
   "lines": null,
   "thumbs": [
    "tam-review.exact.orig-01.png",
@@ -1045,7 +1045,7 @@
    "tam-review.exact.conv-01.png",
    "tam-review.exact.conv-02.png"
   ],
-  "score": 0.6259
+  "score": 0.9254
  },
  {
   "name": "alphatrans",
