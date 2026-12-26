@@ -1230,7 +1230,9 @@ impl Emitter<'_> {
                         if line.rtl_marker.is_none() {
                             tabs.push(TabStop { pos: g.bbox.x0 - frame.x0, kind: TabKind::Left, leader: false });
                         }
-                    } else if (g.space_before && gap > 0.06 * size) || gap > 0.22 * size.min(line_size) {
+                    } else if (g.space_before && (raw.ocr || gap > 0.06 * size)) || gap > 0.22 * size.min(line_size) {
+                        // OCR separates words for certain, however close
+                        // their boxes come.
                         out.push(Atom::Space);
                     }
                 }
@@ -1813,6 +1815,9 @@ impl Emitter<'_> {
                     let mut cur = Cursor { y: gc.rect.y0 };
                     self.fill_cell(&cell_segs, gc.rect, cframe, &mut cur, &mut cell.blocks);
                 }
+                if gc.row_span <= 1 {
+                    keep_to_height(&mut cell.blocks, rows[r].height);
+                }
                 c += gc.col_span.max(1);
                 rows[r].cells.push(cell);
             }
@@ -2029,6 +2034,7 @@ impl Emitter<'_> {
                         self.place_paragraph(p, &mut cur, &mut blocks);
                     }
                 }
+                keep_to_height(&mut blocks, row.height);
                 row.cells.push(Cell { blocks, col_span: 1, ..Default::default() });
             }
             rows.push(row);
@@ -2758,12 +2764,101 @@ pub fn analyse_page(raw_in: &RawPage, opts: &LayoutOptions) -> PageLayout {
     };
     layout.margin_top = top.min(raw.height / 2.0);
     layout.margin_bottom = (raw.height - content.y1 - 4.0).clamp(0.0, 24.0).min(raw.height / 4.0);
+    // Content that reaches the foot of the page would leave no room for
+    // text that comes out a little taller in Word: the widest gaps give up
+    // the room every other page keeps.
+    let short = FOOT_ROOM - (raw.height - content.y1);
+    if short > 0.0 {
+        lift(&mut blocks, short);
+    }
     layout.content_bottom = content.y1;
     layout.margin_left = margin_left;
     layout.margin_right = margin_right;
     layout.blocks = blocks;
     layout.floating = floating;
     layout
+}
+
+/// A line alone is given the height of its letters' boxes, which can be
+/// more than the PDF gives a table row (a list set as rows, one name to a
+/// row): the lines of a cell keep closer together, down to 1.1 times their
+/// font size, so that the row keeps its height.
+fn keep_to_height(blocks: &mut [Block], height: f32) {
+    let excess = crate::structure::blocks_height(blocks) - height;
+    let lines: usize = blocks.iter().map(|b| if let Block::Paragraph(p) = b { p.n_lines.max(1) } else { 0 }).sum();
+    if height <= 0.0 || excess <= 0.01 || lines == 0 {
+        return;
+    }
+    let cut = excess / lines as f32;
+    for b in blocks.iter_mut() {
+        if let Block::Paragraph(p) = b {
+            let pitch = p.line_pitch.unwrap_or(1.2 * p.font_size);
+            p.line_pitch = Some((pitch - cut).max(1.1 * p.font_size).min(pitch));
+        }
+    }
+}
+
+/// Room left below a page's content, for text that comes out a little
+/// taller in Word than in the PDF.
+const FOOT_ROOM: f32 = 4.0;
+
+/// Takes `by` points out of the widest gap between the blocks (when it is
+/// wide enough to spare them), otherwise out of the widest gap of each
+/// column of the layout tables among them: what follows ends higher.
+fn lift(blocks: &mut [Block], by: f32) -> bool {
+    fn gap(b: &mut Block) -> &mut f32 {
+        match b {
+            Block::Paragraph(p) => &mut p.space_before,
+            Block::Picture(p) => &mut p.space_before,
+            Block::Table(t) => &mut t.space_before,
+            Block::Rule(r) => &mut r.space_before,
+        }
+    }
+    let widest = blocks.iter_mut().map(gap).max_by(|a, b| a.total_cmp(b));
+    if let Some(g) = widest.filter(|g| **g >= 3.0 * by) {
+        *g -= by;
+        return true;
+    }
+    let mut lifted = false;
+    for b in blocks.iter_mut() {
+        match b {
+            Block::Table(t) if t.layout_only => {
+                for cell in t.rows.iter_mut().flat_map(|r| r.cells.iter_mut()) {
+                    lifted |= lift(&mut cell.blocks, by);
+                }
+            }
+            _ => {}
+        }
+    }
+    lifted
+}
+
+/// How many of the page's last blocks stand alone at its foot: up to three
+/// lines of text and rules in the bottom seventh of the page, after a gap of
+/// at least two lines (a footer or page number the document does not
+/// repeat). Flow mode keeps them there absolutely, so text that comes out
+/// taller than in the PDF fills the gap instead of pushing them onto
+/// another page.
+pub fn foot_blocks(page: &PageLayout) -> usize {
+    let mut lines = 0;
+    for (n, b) in page.blocks.iter().rev().enumerate() {
+        let (top, gap, pitch) = match b {
+            Block::Paragraph(p) if !p.inlines.is_empty() => {
+                lines += p.n_lines.max(1);
+                (p.bbox.y0, p.space_before, p.line_pitch.unwrap_or(1.2 * p.font_size))
+            }
+            Block::Rule(r) => (r.bbox.y0, r.space_before, 0.0),
+            _ => return 0,
+        };
+        if lines > 3 || top < page.height * 6.0 / 7.0 {
+            return 0;
+        }
+        // The page's first block has no gap of its own (it became the top margin).
+        if n + 1 < page.blocks.len() && gap >= (2.0 * pitch).max(18.0) {
+            return n + 1;
+        }
+    }
+    0
 }
 
 /// Assigns heading levels across the whole document based on font size.
@@ -3089,5 +3184,75 @@ mod tests {
         assert_eq!(text, "conver");
         let mut prev = vec![Inline::Text { text: "end.".into(), style: st.clone(), link: None, pdf_width: 0.0, pdf_tracking: 0.0 }];
         assert_eq!(line_joiner(&mut prev, &next), Joiner::Space);
+    }
+    /// "with a": the OCR box of the last letter of "with" reaches almost to
+    /// the "a".
+    fn close_words_page(ocr: bool) -> RawPage {
+        let mut raw = page_with_text(&[("start with a word", 72.0, 100.0, 11.0)]);
+        let a = raw.glyphs.iter().position(|g| g.ch == 'a' && g.space_before).unwrap();
+        let gap = raw.glyphs[a].bbox.x0 - raw.glyphs[a - 1].bbox.x1;
+        for g in &mut raw.glyphs[a..] {
+            g.bbox.x0 -= gap - 0.3;
+            g.bbox.x1 -= gap - 0.3;
+        }
+        raw.ocr = ocr;
+        raw
+    }
+
+    #[test]
+    fn ocr_word_breaks_are_spaces_however_close() {
+        let ocr = analyse_page(&close_words_page(true), &LayoutOptions::default());
+        assert_eq!(texts(&ocr.blocks), vec!["start with a word"]);
+        // A text layer's glyphs that close are one word.
+        let pdf = analyse_page(&close_words_page(false), &LayoutOptions::default());
+        assert_eq!(texts(&pdf.blocks), vec!["start witha word"]);
+    }
+
+    #[test]
+    fn a_lone_line_at_the_foot_of_the_page_is_kept_there() {
+        let raw = page_with_text(&[
+            ("A heading", 72.0, 80.0, 11.0),
+            ("Some body text that ends a good way above the foot of the page", 72.0, 100.0, 11.0),
+            ("Report - Confidential", 72.0, 770.0, 11.0),
+        ]);
+        let page = analyse_page(&raw, &LayoutOptions::default());
+        assert_eq!(foot_blocks(&page), 1, "{:?}", texts(&page.blocks));
+        // Text that reaches the foot is no footer, nor is a page that is all foot.
+        let raw = page_with_text(&[("First line", 72.0, 740.0, 11.0), ("Second line", 72.0, 754.0, 11.0), ("Third line", 72.0, 768.0, 11.0)]);
+        assert_eq!(foot_blocks(&analyse_page(&raw, &LayoutOptions::default())), 0);
+        let raw = page_with_text(&[("Page 3", 300.0, 770.0, 11.0)]);
+        assert_eq!(foot_blocks(&analyse_page(&raw, &LayoutOptions::default())), 0);
+    }
+
+    #[test]
+    fn content_reaching_the_page_edge_leaves_room() {
+        // The last line ends 1 pt above the page edge: the gap above it gives
+        // up the difference to the usual 4 pt.
+        let raw = page_with_text(&[("Top line", 72.0, 80.0, 11.0), ("Bottom line", 72.0, 789.8, 11.0)]);
+        let page = analyse_page(&raw, &LayoutOptions::default());
+        assert_eq!(page.margin_bottom, 0.0);
+        let Block::Paragraph(last) = page.blocks.last().unwrap() else { panic!() };
+        let text_bottom = 789.8 + 0.2 * 11.0;
+        let unlifted = analyse_page(&page_with_text(&[("Top line", 72.0, 80.0, 11.0), ("Bottom line", 72.0, 700.0, 11.0)]), &LayoutOptions::default());
+        let Block::Paragraph(free) = unlifted.blocks.last().unwrap() else { panic!() };
+        assert!((free.space_before - (700.0 - 80.0 - free.line_pitch.unwrap())).abs() < 1.0, "a page with room keeps its gaps");
+        let short = FOOT_ROOM - (792.0 - text_bottom);
+        let expected = 789.8 - 80.0 - last.line_pitch.unwrap() - short;
+        assert!((last.space_before - expected).abs() < 1.0, "{} vs {expected}", last.space_before);
+    }
+
+    #[test]
+    fn a_row_keeps_its_height() {
+        let mut blocks = vec![Block::Paragraph(Paragraph { font_size: 10.5, line_pitch: Some(14.05), n_lines: 1, ..Default::default() })];
+        keep_to_height(&mut blocks, 12.25);
+        let Block::Paragraph(p) = &blocks[0] else { panic!() };
+        assert!((p.line_pitch.unwrap() - 12.25).abs() < 0.01);
+        // Not below 1.1 times the font size, and never taller.
+        keep_to_height(&mut blocks, 6.0);
+        let Block::Paragraph(p) = &blocks[0] else { panic!() };
+        assert!((p.line_pitch.unwrap() - 11.55).abs() < 0.01);
+        keep_to_height(&mut blocks, 30.0);
+        let Block::Paragraph(p) = &blocks[0] else { panic!() };
+        assert!((p.line_pitch.unwrap() - 11.55).abs() < 0.01);
     }
 }

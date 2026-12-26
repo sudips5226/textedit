@@ -228,6 +228,32 @@ struct PathInfo {
     opaque: bool,
 }
 
+/// A path's box. PDFium's takes in the corners of the stroke, and a nearly
+/// zero-length curve can make one of them thousands of points long (a miter
+/// join): the path's points bound it too, with room for the stroke, whose
+/// joins reach 5 widths out at the default miter limit.
+fn path_bounds(pdfium: Rect, cmds: Option<&[PathCmd]>, stroked: bool, stroke_width: f32) -> Rect {
+    let Some(points) = cmds.and_then(cmds_bounds) else { return pdfium };
+    let clipped = pdfium.intersection(&points.expand(if stroked { (5.0 * stroke_width).max(1.0) } else { 0.5 }));
+    if clipped.is_empty() {
+        pdfium
+    } else {
+        clipped
+    }
+}
+
+/// The box of a path's points, control points included (a curve stays
+/// inside them).
+fn cmds_bounds(cmds: &[PathCmd]) -> Option<Rect> {
+    let mut points = cmds.iter().flat_map(|c| match *c {
+        PathCmd::MoveTo(x, y) | PathCmd::LineTo(x, y) => vec![(x, y)],
+        PathCmd::CurveTo(x1, y1, x2, y2, x, y) => vec![(x1, y1), (x2, y2), (x, y)],
+        PathCmd::Close => Vec::new(),
+    });
+    let (x, y) = points.next()?;
+    Some(points.fold(Rect::new(x, y, x, y), |r, (x, y)| Rect::new(r.x0.min(x), r.y0.min(y), r.x1.max(x), r.y1.max(y))))
+}
+
 /// Path segments in page coordinates; Béziers come as three consecutive points.
 fn path_cmds(segs: &PdfPagePathObjectSegments, tf: &PageTransform) -> Option<Vec<PathCmd>> {
     let mut out = Vec::new();
@@ -544,6 +570,7 @@ pub fn extract_page(
     let mut regions: Vec<(Rect, f32)> = Vec::new();
     if opts.rasterize_vector_graphics && (!graphic_hints.is_empty() || !raw.boxes.is_empty()) {
         regions = cluster_graphics(&raw, &graphic_hints).into_iter().map(|r| (r, 1.5)).collect();
+        drop_figure_labels(&mut raw.equations, &regions);
     }
     // Matrices and other structures the equation builder cannot express are kept
     // as pictures (glyph boxes already include their full height: no padding).
@@ -630,14 +657,17 @@ fn collect_object(
                 None => own,
             });
             let scale = matrix.map(|m| (m.a() * m.d() - m.b() * m.c()).abs().sqrt()).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
-            let cmds = if opts.vector_shapes && n <= 400 { matrix.and_then(|m| path_cmds(&segs.transform(m), tf)) } else { None };
+            let geometry = if n <= 400 { matrix.and_then(|m| path_cmds(&segs.transform(m), tf)) } else { None };
+            let stroke_width = object.stroke_width().map(|w| w.value).unwrap_or(1.0) * scale;
+            let bbox = path_bounds(bbox, geometry.as_deref(), stroked, stroke_width);
+            let cmds = if opts.vector_shapes { geometry } else { None };
             paths.push(PathInfo {
                 bbox,
                 stroked,
                 filled,
                 fill: fill.map(|f| f.0).unwrap_or(Rgb::BLACK),
                 stroke: stroke.map(|s| s.0).unwrap_or(Rgb::BLACK),
-                stroke_width: object.stroke_width().map(|w| w.value).unwrap_or(1.0) * scale,
+                stroke_width,
                 segments: n,
                 has_curves,
                 cmds,
@@ -966,6 +996,12 @@ fn cluster_graphics(raw: &RawPage, hints: &[Rect]) -> Vec<Rect> {
     }
     let page_area = raw.width * raw.height;
     let runs = text_runs(raw);
+    // A short run right beside a long one is part of its line (a footnote
+    // mark after a heading), not a label.
+    let in_line: Vec<bool> = runs
+        .iter()
+        .map(|r| runs.iter().any(|l| l.1 > 20 && l.0.v_overlap(&r.0) > 0.0 && (l.0.x0 - r.0.x1).max(r.0.x0 - l.0.x1) < 6.0))
+        .collect();
     let mut out = Vec::new();
     for (_, (mut rect, n_complex, n_boxes)) in groups {
         if rect.area() < 600.0 || rect.width() < 12.0 || rect.height() < 12.0 {
@@ -986,7 +1022,7 @@ fn cluster_graphics(raw: &RawPage, hints: &[Rect]) -> Vec<Rect> {
                 }
             }
             let near = rect.expand(12.0);
-            for run in &runs {
+            for (run, _) in runs.iter().zip(&in_line).filter(|(_, l)| !**l) {
                 if run.1 <= 20 && near.intersects(&run.0) {
                     rect = rect.union(&run.0);
                 }
@@ -1020,6 +1056,15 @@ fn cluster_graphics(raw: &RawPage, hints: &[Rect]) -> Vec<Rect> {
         }
     }
     merged
+}
+
+/// Labels set in a maths font ("−2" on an axis) are taken for equations:
+/// those inside a figure are part of its picture.
+fn drop_figure_labels(equations: &mut Vec<crate::math::DisplayEquation>, figures: &[(Rect, f32)]) {
+    equations.retain(|e| {
+        let label = e.bbox.height() <= 3.0 * e.size.max(4.0);
+        !(label && figures.iter().any(|(r, _)| e.bbox.width() <= r.width() && r.contains_point(e.bbox.cx(), e.bbox.cy())))
+    });
 }
 
 /// Groups glyphs into short horizontal runs (words / labels): (bbox, char count).
@@ -1134,6 +1179,7 @@ fn rasterize_regions(page: &PdfPage, tf: &PageTransform, raw: &mut RawPage, regi
         raw.rules.retain(|ru| ru.bbox.fraction_inside(&r.expand(1.0)) < 0.9);
         raw.boxes.retain(|b| b.bbox.fraction_inside(&r.expand(1.0)) < 0.9);
         raw.images.push(RawImage { bbox: r, data, behind_text: false, overlay: false, vector, alt: None });
+        raw.drawn.push(r);
     }
     Ok(())
 }
@@ -1205,6 +1251,54 @@ mod tests {
 
     fn glyph_at(ch: char, x0: f32, x1: f32) -> Glyph {
         Glyph { ch, bbox: Rect::new(x0, 10.0, x1, 22.0), baseline: 20.0, style: 0, space_before: false, link: None }
+    }
+
+    #[test]
+    fn a_stroked_path_is_bounded_by_its_points() {
+        // A rounded corner whose curve is nearly a point: PDFium's box of the
+        // stroke runs thousands of points off the page (a miter join).
+        let cmds = [
+            PathCmd::MoveTo(374.3, 358.2),
+            PathCmd::LineTo(384.4, 358.2),
+            PathCmd::CurveTo(385.7, 358.2, 386.7, 357.1, 386.7, 355.8),
+            PathCmd::CurveTo(386.7, 355.8, 386.7, 355.8, 386.7, 355.8),
+            PathCmd::LineTo(386.7, 318.3),
+            PathCmd::LineTo(380.6, 311.7),
+        ];
+        let pdfium = Rect::new(373.4, -2303.6, 387.6, 2977.1);
+        let b = path_bounds(pdfium, Some(&cmds), true, 0.93);
+        assert!(b.y0 > 300.0 && b.y1 < 370.0, "{b:?}");
+        assert_eq!((b.x0, b.x1), (373.4, 387.6), "the stroke's own room stays");
+        // Without points, PDFium's box is all there is.
+        assert_eq!(path_bounds(pdfium, None, true, 0.93), pdfium);
+    }
+
+    #[test]
+    fn labels_inside_a_figure_are_not_equations() {
+        let eq = |x0: f32, y0: f32, x1: f32, y1: f32| crate::math::DisplayEquation { bbox: Rect::new(x0, y0, x1, y1), nodes: Vec::new(), baseline: y1 - 2.0, size: 10.0, align_x: None };
+        let mut equations = vec![eq(120.0, 150.0, 135.0, 160.0), eq(100.0, 400.0, 300.0, 420.0), eq(110.0, 60.0, 400.0, 300.0)];
+        drop_figure_labels(&mut equations, &[(Rect::new(108.0, 67.0, 407.0, 275.0), 1.5)]);
+        // The axis label goes; the equation below the figure and one as tall
+        // as the figure (a block of maths drawn round with lines) stay.
+        assert_eq!(equations.len(), 2);
+        assert_eq!(equations[0].bbox.y0, 400.0);
+    }
+
+    #[test]
+    fn a_mark_after_a_heading_is_not_a_figure_label() {
+        // "Beispiel 11 (SNCF-Metrik)" with a footnote mark, and a plot just
+        // below them: the mark is within reach of the plot.
+        let mut raw = RawPage { width: 595.0, height: 842.0, ..Default::default() };
+        let style = raw.style_id(TextStyle { size: 11.0, ..Default::default() });
+        let mut x = 90.0;
+        for ch in "Beispiel 11 (SNCF-Metrik)".chars() {
+            raw.glyphs.push(Glyph { ch, bbox: Rect::new(x, 55.0, x + 5.5, 66.0), baseline: 64.0, style, space_before: false, link: None });
+            x += 5.6;
+        }
+        raw.glyphs.push(Glyph { ch: '1', bbox: Rect::new(x + 1.0, 54.0, x + 4.5, 61.5), baseline: 59.0, style, space_before: false, link: None });
+        let figures = cluster_graphics(&raw, &[Rect::new(110.0, 72.0, 330.0, 270.0)]);
+        assert_eq!(figures.len(), 1);
+        assert!(figures[0].y0 > 66.0, "{:?}", figures[0]);
     }
 
     #[test]

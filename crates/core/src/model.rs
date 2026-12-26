@@ -390,6 +390,9 @@ pub struct RawPage {
     pub links: Vec<String>,
     /// The text came from OCR rather than the PDF text layer.
     pub ocr: bool,
+    /// Regions of the page's vector graphics drawn as pictures, their text
+    /// with them: OCR does not read that text a second time.
+    pub drawn: Vec<Rect>,
     /// Colour of a filled rectangle covering the whole page.
     pub background: Option<Rgb>,
     /// Rotated glyphs with their counter-clockwise angle in degrees.

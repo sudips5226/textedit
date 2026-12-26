@@ -341,10 +341,11 @@ pub fn parse_tsv(tsv: &str, scale: f32, min_conf: f32) -> Vec<OcrWord> {
 const ASCENDERS: &str = "bdfhklt0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ!?%&#$@/\\|[](){}'\"ßÄÖÜÉÈ";
 const DESCENDERS: &str = "gjpqy,;()[]{}|/@$Q";
 
-/// Estimates (font size, baseline) of a word from its ink box.
-fn word_metrics(word: &OcrWord) -> (f32, f32) {
-    let asc = word.text.chars().any(|c| ASCENDERS.contains(c) || c.is_uppercase());
-    let desc = word.text.chars().any(|c| DESCENDERS.contains(c));
+/// The share of the font size that text's ink spans (the x-height, with
+/// ascenders and descenders when it has them), and whether it descends.
+fn ink_em(text: &str) -> (f32, bool) {
+    let asc = text.chars().any(|c| ASCENDERS.contains(c) || c.is_uppercase());
+    let desc = text.chars().any(|c| DESCENDERS.contains(c));
     let mut em = 0.48;
     if asc {
         em += 0.24;
@@ -352,10 +353,52 @@ fn word_metrics(word: &OcrWord) -> (f32, f32) {
     if desc {
         em += 0.22;
     }
+    (em, desc)
+}
+
+/// Pictures on the page show their own text (a diagram or a formula set as
+/// an image), as do the vector graphics drawn as pictures: OCR must not read
+/// it a second time. Returns the words left and the regions that hold
+/// theirs. Pictures that hold most of the text are the scan itself, in
+/// pieces: the text replaces them, and they leave the page.
+fn hold_pictured_text(raw: &mut RawPage, words: Vec<OcrWord>) -> (Vec<OcrWord>, Vec<Rect>) {
+    let area = raw.width * raw.height;
+    let picture = |im: &RawImage| im.bbox.area() < 0.5 * area && !im.behind_text && !im.overlay;
+    let pictures: Vec<Rect> = raw.images.iter().filter(|im| picture(im)).map(|im| im.bbox).collect();
+    let within = |rs: &[Rect], b: &Rect| rs.iter().any(|r| r.contains_point(b.cx(), b.cy()));
+    let pieces = words.iter().filter(|w| within(&pictures, &w.bbox)).count() * 5 > words.len() * 3;
+    if pieces {
+        raw.images.retain(|im| !picture(im));
+    }
+    let held: Vec<Rect> = raw.drawn.iter().copied().chain(pictures.into_iter().filter(|_| !pieces)).collect();
+    let words = words.into_iter().filter(|w| !within(&held, &w.bbox)).collect();
+    (words, held)
+}
+
+/// Estimates (font size, baseline) of a word from its ink box.
+fn word_metrics(word: &OcrWord) -> (f32, f32) {
+    let (em, desc) = ink_em(&word.text);
     let h = word.bbox.height().max(1.0);
     let size = h / em;
     let baseline = if desc { word.bbox.y1 - 0.21 * size } else { word.bbox.y1 };
     (size, baseline)
+}
+
+/// A word's own font size as (lower, upper) estimate, from its letters'
+/// boxes: the medians, so that one box that takes in a speck or a rule
+/// beside its letter does not count. From the word's box when the letters'
+/// are unknown. None for a lone letter: one box is no evidence.
+fn own_size(word: &OcrWord) -> Option<(f32, f32)> {
+    let mut sizes: Vec<f32> = word.symbols.iter().filter(|(t, _)| t.chars().any(char::is_alphanumeric)).map(|(t, b)| b.height().max(1.0) / ink_em(t).0).collect();
+    if sizes.is_empty() {
+        let size = word_metrics(word).0;
+        return (word.text.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then_some((size, size));
+    }
+    if sizes.len() < 2 {
+        return None;
+    }
+    sizes.sort_by(f32::total_cmp);
+    Some((sizes[(sizes.len() - 1) / 2], sizes[sizes.len() / 2]))
 }
 
 /// Shape measurements of one recognised word.
@@ -801,7 +844,9 @@ pub fn process_scan(engine: &mut OcrEngine, raw: &mut RawPage, img: DynamicImage
         raw.boxes.clear();
         raw.glyphs.clear();
         raw.rotated.clear();
+        raw.drawn.clear();
     }
+    let (words, held) = hold_pictured_text(raw, words);
     let settings = engine.settings().clone();
     words_to_glyphs(raw, &words, &img, &settings);
     raw.equations.clear();
@@ -809,8 +854,9 @@ pub fn process_scan(engine: &mut OcrEngine, raw: &mut RawPage, img: DynamicImage
     let scanned = raw.rules.is_empty();
     if scanned {
         raw.rules = detect_rules(&img, dpi, &words);
-        // A signature's strokes are not rulings: they stay in its picture.
-        raw.rules.retain(|r| !report.marks.iter().any(|m| m.expand(2.0).contains(&r.bbox)));
+        // A signature's strokes are not rulings: they stay in its picture,
+        // as the lines of a drawing or a figure do in theirs.
+        raw.rules.retain(|r| !report.marks.iter().chain(&held).any(|m| m.expand(2.0).contains(&r.bbox)));
     }
     // The scan itself is replaced by the recognised text.
     let area = raw.width * raw.height;
@@ -1036,9 +1082,13 @@ pub fn words_to_glyphs(raw: &mut RawPage, words: &[OcrWord], img: &DynamicImage,
             let w = &words[i];
             let (_, base) = metrics[i];
             // A word far bigger or smaller than its line (Tesseract sometimes joins
-            // a heading or logo to a text line) keeps its own size.
-            let own = word_metrics(w).0;
-            let size = if own > 1.8 * line_size || own < 0.5 * line_size { ((own * 2.0).round() / 2.0).clamp(4.0, 96.0) } else { line_size };
+            // a heading or logo to a text line) keeps its own size, when its
+            // letters agree.
+            let size = match own_size(w) {
+                Some((lo, _)) if lo > 1.8 * line_size => ((lo * 2.0).round() / 2.0).clamp(4.0, 96.0),
+                Some((_, hi)) if hi < 0.5 * line_size => ((hi * 2.0).round() / 2.0).clamp(4.0, 96.0),
+                _ => line_size,
+            };
             let sh = &shapes[i];
             log::trace!("ocr word {:?} size={size} {:?}", w.text, sh);
             let long = sh.letters >= 4;
@@ -1307,6 +1357,57 @@ pub fn detect_figures(img: &DynamicImage, dpi: f32, words: &[OcrWord], rules: &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_words_size_comes_from_its_letters() {
+        let letter = |t: &str, x: f32, h: f32| (t.to_string(), Rect::new(x, 100.0 - h, x + 6.0, 100.0));
+        // "Word" at 12 pt: the capital and the ascender 0.72 em, the round
+        // letters 0.48 em. The "r" takes in a rule beside it.
+        let word = OcrWord {
+            text: "Word".into(),
+            bbox: Rect::new(10.0, 91.4, 34.0, 100.0),
+            confidence: 95.0,
+            line_key: (0, 0, 1),
+            symbols: vec![letter("W", 10.0, 8.64), letter("o", 16.0, 5.76), letter("r", 22.0, 30.0), letter("d", 28.0, 8.64)],
+            baseline: None,
+        };
+        let (lo, hi) = own_size(&word).unwrap();
+        assert!((lo - 12.0).abs() < 0.1 && (hi - 12.0).abs() < 0.1, "{lo} {hi}");
+        // One letter is no evidence of a size; a word without letter boxes
+        // is measured by its own box.
+        let one = OcrWord { text: "a".into(), symbols: vec![letter("a", 10.0, 5.76)], ..word.clone() };
+        assert_eq!(own_size(&one), None);
+        let plain = OcrWord { text: "no".into(), bbox: Rect::new(10.0, 94.24, 22.0, 100.0), symbols: vec![], ..word.clone() };
+        let (lo, _) = own_size(&plain).unwrap();
+        assert!((lo - 12.0).abs() < 0.1, "{lo}");
+    }
+
+    #[test]
+    fn text_in_pictures_is_not_read_twice() {
+        let word = |text: &str, x: f32, y: f32| OcrWord { text: text.into(), bbox: Rect::new(x, y, x + 30.0, y + 10.0), confidence: 90.0, line_key: (0, 0, 1), symbols: vec![], baseline: None };
+        let image = |r: Rect| RawImage { bbox: r, data: ImageData { bytes: std::sync::Arc::from(&b"png"[..]), ext: "png", px_width: 20, px_height: 20 }, behind_text: false, overlay: false, vector: None, alt: None };
+        let mut raw = RawPage { width: 600.0, height: 800.0, ..Default::default() };
+        // A diagram set as a picture, and a chart drawn as one.
+        raw.images.push(image(Rect::new(100.0, 300.0, 300.0, 400.0)));
+        raw.drawn.push(Rect::new(100.0, 500.0, 300.0, 600.0));
+        let mut words: Vec<OcrWord> = (0..8).map(|i| word("text", 100.0, 50.0 + 20.0 * i as f32)).collect();
+        words.push(word("Input", 150.0, 340.0));
+        words.push(word("Axis", 150.0, 580.0));
+        let (left, held) = hold_pictured_text(&mut raw, words);
+        assert_eq!(left.len(), 8);
+        assert!(left.iter().all(|w| w.text == "text"));
+        assert_eq!(held.len(), 2);
+        assert_eq!(raw.images.len(), 1, "the diagram stays");
+        // A page scanned in strips: the pictures hold the text, which
+        // replaces them.
+        let mut raw = RawPage { width: 600.0, height: 800.0, ..Default::default() };
+        raw.images.extend((0..4).map(|i| image(Rect::new(0.0, 200.0 * i as f32, 600.0, 200.0 * (i + 1) as f32))));
+        let words: Vec<OcrWord> = (0..10).map(|i| word("text", 100.0, 30.0 + 70.0 * i as f32)).collect();
+        let (left, held) = hold_pictured_text(&mut raw, words);
+        assert_eq!(left.len(), 10);
+        assert!(held.is_empty());
+        assert!(raw.images.is_empty());
+    }
 
     #[test]
     fn marks_are_split_from_print() {

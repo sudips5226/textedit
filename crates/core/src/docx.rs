@@ -1305,8 +1305,15 @@ impl Writer {
                     );
                     anchors.clear();
                 }
-                for b in &page.blocks {
+                // Blocks alone at the foot of the page keep their place there
+                // (frames): the text above may come out taller.
+                let foot = if self.mode == LayoutMode::Flow { crate::layout::foot_blocks(page) } else { 0 };
+                let (body, foot) = page.blocks.split_at(page.blocks.len() - foot);
+                for b in body {
                     self.flow_block(&mut out, b);
+                }
+                for b in foot {
+                    self.exact_block(&mut out, b, &mut anchors);
                 }
             }
             LayoutMode::Exact => {
@@ -1328,7 +1335,7 @@ impl Writer {
         if last {
             // Frames must not be the document's last paragraphs (LibreOffice then
             // lays them out side by side).
-            if self.mode == LayoutMode::Exact {
+            if self.mode == LayoutMode::Exact || (self.mode == LayoutMode::Flow && crate::layout::foot_blocks(page) > 0) {
                 self.spacer(&mut out, 1.0, None);
             }
             out.push_str(&sect);
@@ -1338,6 +1345,11 @@ impl Writer {
         self.body.push_str(&out);
     }
 }
+
+/// The one paragraph of an empty header or footer: a point high, so that it
+/// fits the margin of a page whose header or footer it stands in for (a
+/// paragraph of the default size would push that page's text).
+const BLANK_PARAGRAPH: &str = r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr></w:p>"#;
 
 const NS: &str = r#"xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:w10="urn:schemas-microsoft-com:office:word" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:wpi="http://schemas.microsoft.com/office/word/2010/wordprocessingInk" xmlns:wne="http://schemas.microsoft.com/office/word/2006/wordml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" mc:Ignorable="w14 wp14""#;
 
@@ -1616,7 +1628,7 @@ pub fn write_docx<W: Write + Seek>(out: W, pages: &[PageLayout], meta: &DocMeta,
             let id = w.add_rel(rel, name.clone(), false);
             let _ = write!(w.sect_refs, r#"<w:{kind}Reference w:type="first" r:id="{id}"/>"#);
             if blank {
-                parts.push((name.clone(), format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:{tag} {NS}><w:p/></w:{tag}>"), Vec::new()));
+                parts.push((name.clone(), format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:{tag} {NS}>{BLANK_PARAGRAPH}</w:{tag}>"), Vec::new()));
             } else {
                 parts.push((name.clone(), xml, rels));
             }
@@ -1627,7 +1639,7 @@ pub fn write_docx<W: Write + Seek>(out: W, pages: &[PageLayout], meta: &DocMeta,
             let name = format!("{kind}0.xml");
             let id = w.add_rel(rel, name.clone(), false);
             let _ = write!(w.blank_refs, r#"<w:{kind}Reference w:type="default" r:id="{id}"/>"#);
-            parts.push((name.clone(), format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:{tag} {NS}><w:p/></w:{tag}>"), Vec::new()));
+            parts.push((name.clone(), format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:{tag} {NS}>{BLANK_PARAGRAPH}</w:{tag}>"), Vec::new()));
             overrides.push((format!("/word/{name}"), kind));
             let set = if kind == "header" { &mut w.no_header } else { &mut w.no_footer };
             set.extend(without.iter().copied());
@@ -1906,6 +1918,41 @@ mod tests {
             assert!(doc.contains("<w:hyperlink"));
             assert_eq!(doc.matches("<w:sectPr>").count(), 2);
         }
+    }
+
+    #[test]
+    fn a_foot_line_keeps_its_place_in_flow() {
+        let para = |text: &str, y0: f32, space_before: f32| {
+            Block::Paragraph(Paragraph {
+                inlines: vec![Inline::Text { text: text.into(), style: TextStyle::default(), link: None, pdf_width: 0.0, pdf_tracking: 0.0 }],
+                line_pitch: Some(13.2),
+                n_lines: 1,
+                font_size: 11.0,
+                first_baseline: y0 + 10.0,
+                bbox: Rect::new(72.0, y0, 300.0, y0 + 13.0),
+                space_before,
+                ..Default::default()
+            })
+        };
+        let page = PageLayout { width: 612.0, height: 792.0, blocks: vec![para("Body text", 70.0, 0.0), para("Report - Confidential", 760.0, 677.0)], ..Default::default() };
+        let (doc, _) = parts(&page, LayoutMode::Flow);
+        let body = doc.find("Body text").unwrap();
+        let foot = doc.find("Report - Confidential").unwrap();
+        // The body flows; the foot line is framed at its place on the page,
+        // so that a body that runs a little long does not push it over.
+        assert!(!doc[..body].contains("<w:framePr"));
+        let frame = doc[..foot].rfind("<w:framePr").unwrap();
+        assert!(frame > body && doc[frame..foot].contains(r#"w:vAnchor="page""#), "{}", &doc[frame..foot]);
+        let y: f32 = doc[frame..].split(r#"w:y=""#).nth(1).unwrap().split('"').next().unwrap().parse().unwrap();
+        assert!((y / 20.0 - 760.0).abs() < 2.0, "{y}");
+    }
+
+    #[test]
+    fn a_blank_header_takes_no_room() {
+        // A page without the running header stands in for it with an empty
+        // one: its paragraph must fit any margin.
+        assert!(BLANK_PARAGRAPH.contains(r#"w:line="20" w:lineRule="exact""#));
+        assert!(BLANK_PARAGRAPH.contains(r#"<w:sz w:val="2"/>"#));
     }
 
     fn parts(page: &PageLayout, mode: LayoutMode) -> (String, String) {
