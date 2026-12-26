@@ -1144,6 +1144,11 @@ impl Heads {
         &self.partial.pages
     }
 
+    /// The document catalog's object.
+    pub(crate) fn root(&self) -> Option<ObjectId> {
+        self.partial.base.trailer.get(b"Root").ok()?.as_reference().ok()
+    }
+
     /// Object `id` (a stream without its data), followed to what it refers
     /// to if it is a reference, as lopdf's `get_object` does.
     pub(crate) fn get(&mut self, id: ObjectId) -> Option<Object> {

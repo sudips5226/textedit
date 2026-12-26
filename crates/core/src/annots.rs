@@ -124,6 +124,15 @@ pub struct AnnotDetail {
     pub align: u8,
     /// A callout (with a leader line) or another intent not drawn as a plain box.
     pub callout: bool,
+    /// A form field's widget: its appearance state (/AS: "Off" or the
+    /// name of its "on" look), its field flags (/Ff) and the most
+    /// characters its text may have (/MaxLen), the last two inherited from
+    /// the field. Its /DA (else the form's) gives `font`, `size` (None:
+    /// automatic) and `text_color`; /MK the border and background colours;
+    /// /Q `align`.
+    pub state: Option<String>,
+    pub flags: u32,
+    pub max_len: Option<usize>,
 }
 
 /// The annotations of every page in the order of its /Annots array (the
@@ -150,6 +159,10 @@ pub fn read_details(path: &std::path::Path, password: Option<&str>) -> Option<Ve
         Source::Heads(h) => h.pages().to_vec(),
         Source::Whole(doc) => doc.get_pages().into_values().collect(),
     };
+    let root = match &source {
+        Source::Heads(h) => h.root(),
+        Source::Whole(doc) => doc.trailer.get(b"Root").ok().and_then(|r| r.as_reference().ok()),
+    };
     let source = std::cell::RefCell::new(&mut source);
     let get = |id: lopdf::ObjectId| -> Option<Object> {
         match &mut **source.borrow_mut() {
@@ -173,6 +186,39 @@ pub fn read_details(path: &std::path::Path, password: Option<&str>) -> Option<Ve
             _ => None,
         }
     };
+    let number = |o: &Object| o.as_float().ok().or_else(|| o.as_i64().ok().map(|i| i as f32));
+    // The form's default appearance, for fields without their own, and the
+    // fonts its appearances name (/DR): /DA gives a font by its key there.
+    let acroform = root
+        .and_then(get)
+        .and_then(|c| c.as_dict().ok().and_then(|c| c.get(b"AcroForm").ok().cloned()))
+        .and_then(|a| deref(&a))
+        .and_then(|a| a.as_dict().ok().cloned());
+    let form_da = acroform
+        .as_ref()
+        .and_then(|a| a.get(b"DA").ok().cloned())
+        .and_then(|d| deref(&d))
+        .and_then(|d| d.as_str().ok().map(pdf_text));
+    let mut form_fonts: crate::HashMap<String, String> = crate::HashMap::default();
+    let dr_fonts = acroform
+        .as_ref()
+        .and_then(|a| a.get(b"DR").ok().cloned())
+        .and_then(|d| deref(&d))
+        .and_then(|d| d.as_dict().ok().and_then(|d| d.get(b"Font").ok().cloned()))
+        .and_then(|f| deref(&f))
+        .and_then(|f| f.as_dict().ok().cloned());
+    for (key, font) in dr_fonts.iter().flat_map(|d| d.iter()) {
+        let base = deref(font)
+            .and_then(|f| f.as_dict().ok().and_then(|f| f.get(b"BaseFont").ok().and_then(|b| b.as_name().ok().map(|n| String::from_utf8_lossy(n).into_owned()))));
+        if let Some(base) = base {
+            // Without a subset prefix ("ABCDEF+").
+            let base = match base.split_once('+') {
+                Some((p, rest)) if p.len() == 6 && p.chars().all(|c| c.is_ascii_uppercase()) => rest.to_string(),
+                _ => base,
+            };
+            form_fonts.insert(String::from_utf8_lossy(key).into_owned(), base);
+        }
+    }
     let mut out = Vec::new();
     for page_id in pages {
         let mut list = Vec::new();
@@ -203,6 +249,40 @@ pub fn read_details(path: &std::path::Path, password: Option<&str>) -> Option<Ve
                 det.border_width = bs.or(border);
                 let intent = get(b"IT").and_then(|o| o.as_name().ok().map(|n| n.to_vec()));
                 det.callout = get(b"CL").is_some() || intent.as_deref() == Some(b"FreeTextCallout".as_slice());
+            }
+            if det.subtype == "Widget" {
+                // Keys a widget takes from its field (and the field from its parents).
+                let inherited = |k: &[u8]| -> Option<Object> {
+                    let mut node = d.clone();
+                    for _ in 0..12 {
+                        if let Ok(v) = node.get(k) {
+                            return deref(v);
+                        }
+                        node = node.get(b"Parent").ok().and_then(&deref).and_then(|p| p.as_dict().ok().cloned())?;
+                    }
+                    None
+                };
+                if let Some(da) = inherited(b"DA").and_then(|o| o.as_str().ok().map(pdf_text)).or_else(|| form_da.clone()) {
+                    default_appearance(&da, &mut det);
+                }
+                // The font's own name for the key /DA gives (the core
+                // names, Helv and the like, stay as they are).
+                if let Some(real) = det.font.as_ref().and_then(|k| form_fonts.get(k)) {
+                    det.font = Some(real.clone());
+                }
+                // A widget's /DA colours its text only.
+                det.border_color = None;
+                det.align = inherited(b"Q").and_then(|o| o.as_i64().ok()).map(|q| q.clamp(0, 2) as u8).unwrap_or(0);
+                det.flags = inherited(b"Ff").and_then(|o| o.as_i64().ok()).unwrap_or(0) as u32;
+                det.max_len = inherited(b"MaxLen").and_then(|o| o.as_i64().ok()).filter(|n| *n > 0).map(|n| n as usize);
+                det.state = get(b"AS").and_then(|o| o.as_name().ok().map(|n| String::from_utf8_lossy(n).into_owned()));
+                if let Some(mk) = get(b"MK").and_then(|o| o.as_dict().ok().cloned()) {
+                    det.border_color = color(mk.get(b"BC").ok().and_then(&deref));
+                    det.interior = color(mk.get(b"BG").ok().and_then(&deref));
+                }
+                let bs = get(b"BS").and_then(|o| o.as_dict().ok().and_then(|b| b.get(b"W").ok().and_then(number)));
+                let border = get(b"Border").and_then(|o| o.as_array().ok().and_then(|a| a.get(2).and_then(number)));
+                det.border_width = bs.or(border);
             }
             list.push(det);
         }
@@ -392,7 +472,8 @@ pub fn extract_annotations(page: &PdfPage, tf: &PageTransform, raw: &mut RawPage
                 comment(raw, area);
             }
             PdfPageAnnotationType::Widget => {
-                if !add_form_field(&annot, bbox, raw) {
+                let detail = details.and_then(|d| d.get(index)).filter(|d| d.subtype == "Widget");
+                if !add_form_field(&annot, bbox, raw, detail) {
                     overlays.push(bbox);
                 }
             }
@@ -454,16 +535,35 @@ fn free_text_box(text: &str, bbox: Rect, d: &AnnotDetail) -> TextBox {
 }
 
 /// Adds a form field as a placeholder glyph standing where the widget is.
-fn add_form_field(annot: &PdfPageAnnotation, bbox: Rect, raw: &mut RawPage) -> bool {
+fn add_form_field(annot: &PdfPageAnnotation, bbox: Rect, raw: &mut RawPage, detail: Option<&AnnotDetail>) -> bool {
     let Some(field) = annot.as_form_field() else { return false };
     let name = field.name().unwrap_or_default();
+    // What a viewer shows is the widget's appearance state, when the file
+    // gives one.
+    let state_on = detail.and_then(|d| d.state.as_deref()).map(|s| s != "Off");
+    let flags = detail.map_or(0, |d| d.flags);
+    let mut comb = None;
     let kind = match field.field_type() {
         PdfFormFieldType::Text => {
             let f = field.as_text_field().unwrap();
-            ControlKind::Text { value: f.value().unwrap_or_default(), multiline: f.is_multiline() }
+            // Comb (bit 25) with a /MaxLen: the characters fill that many cells.
+            if flags & (1 << 24) != 0 {
+                comb = detail.and_then(|d| d.max_len).filter(|n| *n <= 200);
+            }
+            ControlKind::Text { value: f.value().unwrap_or_default(), multiline: f.is_multiline() || flags & (1 << 12) != 0 }
         }
-        PdfFormFieldType::Checkbox => ControlKind::Check { checked: field.as_checkbox_field().and_then(|f| f.is_checked().ok()).unwrap_or(false) },
-        PdfFormFieldType::RadioButton => ControlKind::Check { checked: field.as_radio_button_field().and_then(|f| f.is_checked().ok()).unwrap_or(false) },
+        PdfFormFieldType::Checkbox => {
+            let pdfium = field.as_checkbox_field().and_then(|f| f.is_checked().ok()).unwrap_or(false);
+            ControlKind::Check { checked: state_on.unwrap_or(pdfium), radio: false }
+        }
+        PdfFormFieldType::RadioButton => {
+            // pdfium-render calls a button checked when its state and the
+            // group's value are both "Off".
+            let pdfium = field
+                .as_radio_button_field()
+                .is_some_and(|f| f.is_checked().unwrap_or(false) && !matches!(f.group_value().as_deref().map(str::trim), None | Some("") | Some("Off")));
+            ControlKind::Check { checked: state_on.unwrap_or(pdfium), radio: true }
+        }
         PdfFormFieldType::ComboBox => {
             let f = field.as_combo_box_field().unwrap();
             ControlKind::Dropdown { items: f.options().iter().filter_map(|o| o.label().cloned()).collect(), value: f.value().unwrap_or_default() }
@@ -479,20 +579,50 @@ fn add_form_field(annot: &PdfPageAnnotation, bbox: Rect, raw: &mut RawPage) -> b
     }
     let index = raw.fields.len();
     let Some(ch) = char::from_u32(CONTROL_BASE + index as u32) else { return false };
-    raw.fields.push(FormControl { name: name.trim_matches('\0').to_string(), kind, width: bbox.width() });
-    // The placeholder sits on a text line of a sensible size inside the widget.
-    let size = (bbox.height() * 0.7).clamp(6.0, 12.0);
-    let style = TextStyle { font: "Arial".into(), size, generic: Generic::Sans, ..Default::default() };
-    let style = raw.style_id(style);
-    let baseline = (bbox.cy() + 0.35 * size).min(bbox.y1);
-    raw.glyphs.push(Glyph {
-        ch,
-        bbox: Rect::new(bbox.x0, baseline - 0.8 * size, bbox.x1, baseline + 0.2 * size),
-        baseline,
-        style,
-        space_before: true,
-        link: None,
+    let check = matches!(kind, ControlKind::Check { .. });
+    let multiline = matches!(kind, ControlKind::Text { multiline: true, .. });
+    // The placeholder's line: a sensible text size inside the widget, as
+    // the label beside it has.
+    let line_size = (bbox.height() * 0.7).clamp(6.0, 12.0);
+    // The text's own size (/DA; 0 is automatic: what fits the field).
+    let size = match detail.and_then(|d| d.size) {
+        Some(s) if !check => s.clamp(2.0, 72.0),
+        _ if check => line_size,
+        _ if multiline => 12.0f32.min(bbox.height()),
+        _ => ((bbox.height() - 4.0) / 1.15).clamp(4.0, 12.0),
+    };
+    let family = annotation_font(detail.and_then(|d| d.font.as_deref()).filter(|f| !f.is_empty() && !f.eq_ignore_ascii_case("ZaDb")));
+    let style = TextStyle {
+        generic: crate::fonts::generic_of(&family),
+        font: family,
+        size,
+        color: detail.and_then(|d| d.text_color).unwrap_or(Rgb::BLACK),
+        ..Default::default()
+    };
+    let border = detail.and_then(|d| d.border_color.map(|c| (c, d.border_width.unwrap_or(1.0)))).filter(|(_, w)| *w > 0.0);
+    raw.fields.push(FormControl {
+        name: name.trim_matches('\0').to_string(),
+        kind,
+        width: bbox.width(),
+        height: bbox.height(),
+        align: match detail.map_or(0, |d| d.align) {
+            1 => Align::Center,
+            2 => Align::Right,
+            _ => Align::Left,
+        },
+        comb,
+        border,
+        fill: detail.and_then(|d| d.interior),
+        inset: 2.0,
+        below: 0.0,
     });
+    let style = raw.style_id(style);
+    // The placeholder covers the field. A one-line field sits on the line of
+    // its label (where its text is); a box for several lines is a line of
+    // its own, on whose baseline it stands.
+    let baseline = if multiline { bbox.y1 } else { (bbox.cy() + 0.35 * line_size).min(bbox.y1) };
+    raw.fields.last_mut().unwrap().below = bbox.y1 - baseline;
+    raw.glyphs.push(Glyph { ch, bbox, baseline, style, space_before: true, link: None });
     true
 }
 
@@ -510,6 +640,57 @@ mod tests {
         assert_eq!(annotation_font(Some("Helv")), "Arial");
         assert_eq!(annotation_font(Some("TiRo")), "Times New Roman");
         assert_eq!(pdf_text(&[0xFE, 0xFF, 0, b'h', 0, b'i']), "hi");
+    }
+
+    #[test]
+    fn widget_settings_come_from_its_field_and_the_form() {
+        use lopdf::{dictionary, Document, Object, Stream};
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let font = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "TrueType", "BaseFont" => "ABCDEF+Ubuntu" });
+        // The field holds what its widget inherits: /DA (a font by its key in
+        // the form's resources), /Q, /Ff (comb) and /MaxLen.
+        let field = doc.add_object(dictionary! {
+            "FT" => "Tx",
+            "T" => Object::string_literal("code"),
+            "DA" => Object::string_literal("/F3 9 Tf 0 0 1 rg"),
+            "Q" => 1,
+            "Ff" => 1i64 << 24,
+            "MaxLen" => 6,
+        });
+        let widget = doc.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Widget",
+            "Parent" => field,
+            "Rect" => vec![Object::Integer(100), Object::Integer(100), Object::Integer(220), Object::Integer(120)],
+            "MK" => dictionary! { "BC" => vec![Object::Integer(0)], "BG" => vec![Object::Integer(1), Object::Integer(1), Object::Integer(0)] },
+            "BS" => dictionary! { "W" => 2 },
+            "AS" => "Off",
+        });
+        let content = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![Object::Integer(0), Object::Integer(0), Object::Integer(300), Object::Integer(300)],
+            "Contents" => content,
+            "Annots" => vec![Object::Reference(widget)],
+        });
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![Object::Reference(page)], "Count" => 1 }));
+        let catalog = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+            "AcroForm" => dictionary! { "Fields" => vec![Object::Reference(field)], "DR" => dictionary! { "Font" => dictionary! { "F3" => font } } },
+        });
+        doc.trailer.set("Root", catalog);
+        let path = std::env::temp_dir().join(format!("pdf2word-widget-{}.pdf", std::process::id()));
+        doc.save(&path).unwrap();
+        let details = read_details(&path, None).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let d = &details[0][0];
+        assert_eq!(d.subtype, "Widget");
+        assert_eq!((d.font.as_deref(), d.size, d.text_color), (Some("Ubuntu"), Some(9.0), Some(Rgb(0, 0, 255))));
+        assert_eq!((d.align, d.flags & (1 << 24) != 0, d.max_len, d.state.as_deref()), (1, true, Some(6), Some("Off")));
+        assert_eq!((d.border_color, d.interior, d.border_width), (Some(Rgb(0, 0, 0)), Some(Rgb(255, 255, 0)), Some(2.0)));
     }
 
     #[test]

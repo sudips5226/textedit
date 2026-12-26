@@ -328,16 +328,52 @@ pub struct RawComment {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ControlKind {
     Text { value: String, multiline: bool },
-    Check { checked: bool },
+    /// A check box, or a radio button (one of a group: drawn as a circle).
+    Check { checked: bool, radio: bool },
     Dropdown { items: Vec<String>, value: String },
+}
+
+impl ControlKind {
+    /// The symbol that stands for a check box or radio button in text.
+    pub fn symbol(checked: bool, radio: bool) -> char {
+        match (radio, checked) {
+            (false, false) => '☐',
+            (false, true) => '☒',
+            (true, false) => '○',
+            (true, true) => '◉',
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FormControl {
     pub name: String,
     pub kind: ControlKind,
-    /// Width of the widget on the page (points).
+    /// Size of the field on the page (points): the frame drawn around it,
+    /// or else the widget's rectangle.
     pub width: f32,
+    pub height: f32,
+    /// How the text sits in the field (the PDF's /Q).
+    pub align: Align,
+    /// A comb field: the value's characters each take one of this many
+    /// equal cells.
+    pub comb: Option<usize>,
+    /// The field's border (colour, width in points) and background.
+    pub border: Option<(Rgb, f32)>,
+    pub fill: Option<Rgb>,
+    /// Space between the field's edges and its text (points).
+    pub inset: f32,
+    /// How far the field's box reaches below the baseline of its line's
+    /// text on the page (points).
+    pub below: f32,
+}
+
+impl FormControl {
+    /// A text or list field shown as a box of its own size (a check box is
+    /// its symbol).
+    pub fn boxed(&self) -> bool {
+        !matches!(self.kind, ControlKind::Check { .. }) && self.width > 0.0 && self.height > 0.0
+    }
 }
 
 /// First code point used to stand for form fields inside the text (plane 15 private use).
@@ -772,7 +808,7 @@ impl Paragraph {
                 Inline::FootnoteRef(_) | Inline::FieldBegin(_) | Inline::FieldEnd => {}
                 Inline::Control { control, .. } => match &control.kind {
                     ControlKind::Text { value, .. } => s.push_str(value),
-                    ControlKind::Check { checked } => s.push(if *checked { '☒' } else { '☐' }),
+                    ControlKind::Check { checked, radio } => s.push(ControlKind::symbol(*checked, *radio)),
                     ControlKind::Dropdown { value, .. } => s.push_str(value),
                 },
                 Inline::Tab => s.push('\t'),

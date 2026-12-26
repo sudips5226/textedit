@@ -136,6 +136,9 @@ struct Writer {
     first_page_number: usize,
     sections: usize,
     control_id: usize,
+    /// Points the runs being written are raised by: the text beside a form
+    /// field's box, which stands on the baseline (see layout::BoxLine).
+    raise: f32,
     bookmark_id: usize,
     /// A picture has a paragraph of its own (the PictureLine style is needed).
     picture_lines: bool,
@@ -172,6 +175,7 @@ impl Writer {
             first_page_number: 1,
             sections: 0,
             control_id: 0,
+            raise: 0.0,
             bookmark_id: 0,
             picture_lines: false,
         }
@@ -248,8 +252,12 @@ impl Writer {
         if st.char_scale != 100 {
             let _ = write!(r, r#"<w:w w:val="{}"/>"#, st.char_scale.clamp(1, 600));
         }
-        if st.vert != VertAlign::Baseline && st.baseline_shift.abs() >= 0.5 {
-            let _ = write!(r, r#"<w:position w:val="{}"/>"#, (st.baseline_shift * 2.0).round() as i64);
+        // A script's measured shift, and the raise of the text beside a form
+        // field's box.
+        let measured = if st.vert != VertAlign::Baseline && st.baseline_shift.abs() >= 0.5 { st.baseline_shift } else { 0.0 };
+        let shift = measured + self.raise;
+        if shift.abs() >= 0.5 {
+            let _ = write!(r, r#"<w:position w:val="{}"/>"#, (shift * 2.0).round() as i64);
         }
         if !same_size {
             let _ = write!(r, r#"<w:sz w:val="{hp}"/><w:szCs w:val="{hp}"/>"#);
@@ -451,12 +459,68 @@ impl Writer {
         }
     }
 
-    /// A form field as a content control.
+    /// A form field as a content control. A text or list field is a box
+    /// of its size on the page (an inline text box with the field's border
+    /// and background); a check box or radio button is its symbol, as tall
+    /// as the field.
     fn control(&mut self, out: &mut String, c: &FormControl, style: &TextStyle) {
+        if !c.boxed() {
+            self.control_sdt(out, c, style);
+            return;
+        }
+        let id = self.next_drawing;
+        self.next_drawing += 1;
+        let (w, h) = (c.width.max(1.0), c.height.max(1.0));
+        let (cx, cy) = (emu(w), emu(h));
+        let multiline = matches!(c.kind, ControlKind::Text { multiline: true, .. });
+        let comb = c.comb.filter(|n| *n > 0 && !multiline);
+        let jc = match c.align {
+            Align::Center if comb.is_none() => "center",
+            Align::Right if comb.is_none() => "right",
+            _ => "left",
+        };
+        let mut content = format!(r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{}" w:lineRule="exact"/>"#, tw((1.2 * style.size).max(1.0)));
+        if let (Some(n), ControlKind::Text { value, .. }) = (comb, &c.kind) {
+            // The first character centred in the first cell.
+            let first = value.chars().next().map_or(0.0, |ch| comb_advance(ch, style));
+            let _ = write!(content, r#"<w:ind w:left="{}"/>"#, tw(((w / n as f32 - first) / 2.0).max(0.0)));
+        }
+        let _ = write!(content, r#"<w:jc w:val="{jc}"/></w:pPr>"#);
+        // The text in the box is not raised with the line.
+        let raise = std::mem::take(&mut self.raise);
+        self.control_sdt(&mut content, c, style);
+        self.raise = raise;
+        content.push_str("</w:p>");
+        // The box stands on the baseline. (Lowering its run would lower the
+        // text inside the box in LibreOffice, not the box.)
+        let side = if comb.is_some() { 0.0 } else { c.inset };
+        let _ = write!(
+            out,
+            r#"<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="{id}" name="Field {id}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{fill}{line}</wps:spPr><wps:txbx><w:txbxContent>{content}</w:txbxContent></wps:txbx><wps:bodyPr rot="0" vert="horz" wrap="{wrap}" lIns="{side}" tIns="{tb}" rIns="{side}" bIns="{tb}" anchor="{anchor}" anchorCtr="0"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice></mc:AlternateContent></w:r>"#,
+            fill = match c.fill {
+                Some(f) => format!(r#"<a:solidFill><a:srgbClr val="{}"/></a:solidFill>"#, f.hex()),
+                None => "<a:noFill/>".into(),
+            },
+            line = match c.border {
+                Some((col, bw)) => format!(r#"<a:ln w="{}"><a:solidFill><a:srgbClr val="{}"/></a:solidFill></a:ln>"#, emu(bw), col.hex()),
+                None => "<a:ln><a:noFill/></a:ln>".into(),
+            },
+            wrap = if multiline { "square" } else { "none" },
+            side = emu(side),
+            tb = emu(if multiline { c.inset } else { 0.0 }),
+            anchor = if multiline { "t" } else { "ctr" },
+        );
+    }
+
+    /// The content control of a form field (`<w:sdt>`).
+    fn control_sdt(&mut self, out: &mut String, c: &FormControl, style: &TextStyle) {
         self.control_id += 1;
         let id = self.control_id;
         let name = esc(&c.name);
         let rpr = self.run_props(style);
+        let boxed = c.boxed();
+        // Without a box of its own, a light border shows where to type.
+        let mark = |rpr: &str| if boxed { rpr.to_string() } else { rpr.replace("</w:rPr>", r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="A0A0A0"/></w:rPr>"#) };
         let _ = write!(out, r#"<w:sdt><w:sdtPr><w:alias w:val="{name}"/><w:tag w:val="{name}"/><w:id w:val="{id}"/>"#);
         match &c.kind {
             ControlKind::Text { value, multiline } => {
@@ -465,39 +529,62 @@ impl Writer {
                     out.push_str("<w:showingPlcHdr/>");
                 }
                 let _ = write!(out, r#"<w:text{}/></w:sdtPr><w:sdtContent>"#, if *multiline { r#" w:multiLine="1""# } else { "" });
-                // A light box shows where to type; empty fields keep their width.
-                let rpr = rpr.replace("</w:rPr>", r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="A0A0A0"/></w:rPr>"#);
-                let text = if empty {
-                    let n = (c.width / (style.size.max(4.0) * 0.5)).clamp(2.0, 80.0) as usize;
-                    "\u{2002}".repeat(n)
+                let rpr = mark(&rpr);
+                if empty {
+                    // An empty field keeps its width (its box does when it has one).
+                    let n = if boxed { 1 } else { (c.width / (style.size.max(4.0) * 0.5)).clamp(2.0, 80.0) as usize };
+                    let _ = write!(out, r#"<w:r>{rpr}<w:t xml:space="preserve">{}</w:t></w:r>"#, "\u{2002}".repeat(n));
+                } else if let (Some(n), false) = (c.comb.filter(|n| *n > 0), *multiline) {
+                    // Each character centred in its cell: the space after it
+                    // reaches the middle of the next cell.
+                    let cell = c.width / n as f32;
+                    let chars: Vec<char> = value.chars().collect();
+                    for (k, ch) in chars.iter().enumerate() {
+                        let w = comb_advance(*ch, style);
+                        let next = chars.get(k + 1).map_or(w, |n| comb_advance(*n, style));
+                        let gap = ((cell - w) / 2.0 + (cell - next) / 2.0).max(0.0);
+                        let rpr = rpr.replace("</w:rPr>", &format!(r#"<w:spacing w:val="{}"/></w:rPr>"#, tw(gap)));
+                        let _ = write!(out, r#"<w:r>{rpr}<w:t xml:space="preserve">{}</w:t></w:r>"#, esc(&ch.to_string()));
+                    }
                 } else {
-                    value.clone()
-                };
-                let _ = write!(out, r#"<w:r>{rpr}<w:t xml:space="preserve">{}</w:t></w:r>"#, esc(&text));
+                    for (k, line) in value.split(['\r', '\n']).enumerate() {
+                        if k > 0 {
+                            let _ = write!(out, r#"<w:r>{rpr}<w:br/></w:r>"#);
+                        }
+                        if !line.is_empty() {
+                            let _ = write!(out, r#"<w:r>{rpr}<w:t xml:space="preserve">{}</w:t></w:r>"#, esc(line));
+                        }
+                    }
+                }
             }
-            ControlKind::Check { checked } => {
+            ControlKind::Check { checked, radio } => {
+                // A radio button is a circle (Segoe UI Symbol has both
+                // symbols), a check box a square (MS Gothic), as tall as
+                // the field.
+                let (font, on, off) = if *radio { ("Segoe UI Symbol", "25C9", "25CB") } else { ("MS Gothic", "2612", "2610") };
                 let _ = write!(
                     out,
-                    r#"<w14:checkbox><w14:checked w14:val="{}"/><w14:checkedState w14:val="2612" w14:font="MS Gothic"/><w14:uncheckedState w14:val="2610" w14:font="MS Gothic"/></w14:checkbox></w:sdtPr><w:sdtContent>"#,
+                    r#"<w14:checkbox><w14:checked w14:val="{}"/><w14:checkedState w14:val="{on}" w14:font="{font}"/><w14:uncheckedState w14:val="{off}" w14:font="{font}"/></w14:checkbox></w:sdtPr><w:sdtContent>"#,
                     *checked as u8
                 );
-                self.fonts.entry("MS Gothic".into()).or_insert(Generic::Sans);
-                let rpr = rpr.replace("<w:rPr>", r#"<w:rPr><w:rFonts w:ascii="MS Gothic" w:eastAsia="MS Gothic" w:hAnsi="MS Gothic" w:hint="eastAsia"/>"#);
+                self.fonts.entry(font.into()).or_insert(Generic::Sans);
+                let mut symbol_style = style.clone();
+                if c.height > 0.0 {
+                    symbol_style.size = c.height.clamp(4.0, 48.0);
+                }
+                let rpr = self.run_props(&symbol_style);
+                let rpr = rpr.replace("<w:rPr>", &format!(r#"<w:rPr><w:rFonts w:ascii="{font}" w:eastAsia="{font}" w:hAnsi="{font}" w:cs="{font}" w:hint="eastAsia"/>"#));
                 // run_props may have written the text font first: the later rFonts would be ignored.
-                let rpr = match rpr.find("<w:rFonts w:ascii=\"MS Gothic\"") {
-                    Some(_) => {
+                let rpr = match (rpr.find("<w:rFonts w:ascii="), rpr.rfind("<w:rFonts w:ascii=")) {
+                    (Some(a), Some(b)) if a != b => {
                         let mut r = rpr.clone();
-                        if let (Some(a), Some(b)) = (r.rfind("<w:rFonts w:ascii="), r.rfind("<w:rFonts w:ascii=\"MS Gothic\"")) {
-                            if a != b {
-                                let end = r[a..].find("/>").map(|e| a + e + 2).unwrap_or(a);
-                                r.replace_range(a..end, "");
-                            }
-                        }
+                        let end = r[b..].find("/>").map(|e| b + e + 2).unwrap_or(b);
+                        r.replace_range(b..end, "");
                         r
                     }
-                    None => rpr,
+                    _ => rpr,
                 };
-                let _ = write!(out, r#"<w:r>{rpr}<w:t>{}</w:t></w:r>"#, if *checked { '☒' } else { '☐' });
+                let _ = write!(out, r#"<w:r>{rpr}<w:t>{}</w:t></w:r>"#, ControlKind::symbol(*checked, *radio));
             }
             ControlKind::Dropdown { items, value } => {
                 out.push_str("<w:dropDownList>");
@@ -506,8 +593,9 @@ impl Writer {
                     let _ = write!(out, r#"<w:listItem w:displayText="{e}" w:value="{e}"/>"#);
                 }
                 out.push_str("</w:dropDownList></w:sdtPr><w:sdtContent>");
-                let rpr = rpr.replace("</w:rPr>", r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="A0A0A0"/></w:rPr>"#);
-                let shown = if value.is_empty() { items.first().cloned().unwrap_or_default() } else { value.clone() };
+                let rpr = mark(&rpr);
+                // An unset list shows nothing, as the PDF does.
+                let shown = if value.is_empty() { "\u{2002}".to_string() } else { value.clone() };
                 let _ = write!(out, r#"<w:r>{rpr}<w:t xml:space="preserve">{}</w:t></w:r>"#, esc(&shown));
             }
         }
@@ -637,6 +725,11 @@ impl Writer {
         let before = if frame.is_some() { 0.0 } else { p.space_before };
         let _ = write!(out, r#"<w:spacing w:before="{}" w:after="{}""#, tw(before), tw(p.space_after));
         match p.line_pitch {
+            // A form field's box or symbol may be taller than the line: the
+            // line grows to hold it (an exact line would cut it).
+            Some(l) if p.inlines.iter().any(|i| matches!(i, Inline::Control { .. })) => {
+                let _ = write!(out, r#" w:line="{}" w:lineRule="atLeast"/>"#, tw(l.max(1.0)));
+            }
             Some(l) => {
                 let _ = write!(out, r#" w:line="{}" w:lineRule="exact"/>"#, tw(l.max(1.0)));
             }
@@ -691,7 +784,19 @@ impl Writer {
         }
         let style = self.style_of(p);
         let saved = std::mem::replace(&mut self.base, style);
-        self.inlines(out, &p.inlines);
+        // On a line with a form field's box, the other runs are raised by
+        // how far the box reaches below their baseline on the page: the box
+        // stands on the baseline, so it comes out at its place.
+        let boxes = crate::layout::field_box_lines(&[], &p.inlines, 0.0);
+        if boxes.iter().any(|b| b.lower >= 0.5) {
+            for (line, b) in hard_lines(&p.inlines).iter().zip(boxes.iter().chain(std::iter::repeat(&crate::layout::BoxLine::default()))) {
+                self.raise = b.lower;
+                self.inlines(out, line);
+            }
+            self.raise = 0.0;
+        } else {
+            self.inlines(out, &p.inlines);
+        }
         self.base = saved;
         for c in &p.comments {
             let _ = write!(out, r#"<w:commentRangeEnd w:id="{c}"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="{c}"/></w:r>"#);
@@ -1061,8 +1166,10 @@ impl Writer {
         match b {
             Block::Paragraph(p) => {
                 let pitch = p.line_pitch.unwrap_or(1.2 * p.font_size);
-                let top = p.first_baseline - pitch + DESCENT * p.font_size;
-                let height = pitch * p.n_lines as f32;
+                // Form field boxes make their lines taller (see layout::BoxLine).
+                let boxes = crate::layout::field_box_lines(&[], &p.inlines, pitch - DESCENT * p.font_size);
+                let top = p.first_baseline - pitch + DESCENT * p.font_size - boxes.first().map_or(0.0, |b| b.rise);
+                let height = pitch * p.n_lines as f32 + boxes.iter().map(|b| b.rise + b.lower).sum::<f32>();
                 // A little slack absorbs font substitution differences.
                 let width = p.bbox.width() * 1.03 + p.font_size * 0.6;
                 let mut q = p.clone();
@@ -1310,7 +1417,16 @@ impl Writer {
                 let foot = if self.mode == LayoutMode::Flow { crate::layout::foot_blocks(page) } else { 0 };
                 let (body, foot) = page.blocks.split_at(page.blocks.len() - foot);
                 for b in body {
-                    self.flow_block(&mut out, b);
+                    match b {
+                        // A line on its own may reach into the margin rather
+                        // than wrap (continuous mode's sections did this already).
+                        Block::Paragraph(p) if self.mode == LayoutMode::Flow && p.n_lines == 1 => {
+                            let mut q = p.clone();
+                            crate::reflow::give_line_room(&mut q, page.margin_left, page.margin_right);
+                            self.flow_block(&mut out, &Block::Paragraph(q));
+                        }
+                        _ => self.flow_block(&mut out, b),
+                    }
                 }
                 for b in foot {
                     self.exact_block(&mut out, b, &mut anchors);
@@ -1344,6 +1460,42 @@ impl Writer {
         }
         self.body.push_str(&out);
     }
+}
+
+/// A paragraph's inlines split into its hard lines (each with the break
+/// that ends it).
+fn hard_lines(inlines: &[Inline]) -> Vec<Vec<Inline>> {
+    let mut lines: Vec<Vec<Inline>> = vec![Vec::new()];
+    for inl in inlines {
+        match inl {
+            Inline::LineBreak => {
+                lines.last_mut().unwrap().push(Inline::LineBreak);
+                lines.push(Vec::new());
+            }
+            Inline::Text { text, style, link, pdf_width, pdf_tracking } if text.contains('\n') => {
+                for part in text.split_inclusive('\n') {
+                    // The PDF's width of the text is the whole run's: kept on its first part only.
+                    let width = if part.len() == text.len() { *pdf_width } else { 0.0 };
+                    lines.last_mut().unwrap().push(Inline::Text { text: part.to_string(), style: style.clone(), link: link.clone(), pdf_width: width, pdf_tracking: *pdf_tracking });
+                    if part.ends_with('\n') {
+                        lines.push(Vec::new());
+                    }
+                }
+            }
+            other => lines.last_mut().unwrap().push(other.clone()),
+        }
+    }
+    lines
+}
+
+/// The advance of a character of a comb field in points, from the font's
+/// width tables where they are known (half an em otherwise).
+fn comb_advance(ch: char, style: &TextStyle) -> f32 {
+    thread_local! {
+        static LIBRARY: crate::metrics::FontLibrary = crate::metrics::FontLibrary::new(false);
+    }
+    let em = LIBRARY.with(|l| l.advance(&style.font, style.bold, style.italic, ch)).unwrap_or(0.5);
+    em * style.size
 }
 
 /// The one paragraph of an empty header or footer: a point high, so that it
@@ -1894,6 +2046,83 @@ mod tests {
     #[test]
     fn escaping() {
         assert_eq!(esc("a<b>&\"c'\u{1}"), "a&lt;b&gt;&amp;&quot;c&apos;");
+    }
+
+    fn document_xml(blocks: Vec<Block>, mode: LayoutMode) -> String {
+        let page = PageLayout { width: 612.0, height: 792.0, blocks, ..Default::default() };
+        let mut buf = std::io::Cursor::new(Vec::new());
+        write_docx(&mut buf, &[page], &DocMeta::default(), mode).unwrap();
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(buf.into_inner())).unwrap();
+        let mut doc = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut doc).unwrap();
+        doc
+    }
+
+    fn field_paragraph(control: FormControl) -> Block {
+        Block::Paragraph(Paragraph {
+            inlines: vec![
+                Inline::Text { text: "Name ".into(), style: TextStyle { size: 10.0, ..Default::default() }, link: None, pdf_width: 0.0, pdf_tracking: 0.0 },
+                Inline::Control { control, style: TextStyle { size: 10.0, ..Default::default() } },
+            ],
+            line_pitch: Some(12.0),
+            n_lines: 1,
+            font_size: 10.0,
+            first_baseline: 100.0,
+            bbox: Rect::new(72.0, 88.0, 300.0, 104.0),
+            ..Default::default()
+        })
+    }
+
+    fn control(kind: ControlKind) -> FormControl {
+        FormControl { name: "f".into(), kind, width: 100.0, height: 20.0, align: Align::Center, comb: None, border: Some((Rgb(0, 0, 0), 1.0)), fill: Some(Rgb(255, 255, 204)), inset: 2.0, below: 6.0 }
+    }
+
+    #[test]
+    fn a_text_field_is_a_box_of_its_size() {
+        for mode in [LayoutMode::Flow, LayoutMode::Exact] {
+            let doc = document_xml(vec![field_paragraph(control(ControlKind::Text { value: "Ann".into(), multiline: false }))], mode);
+            // 100 x 20 pt, a 1 pt black border, a yellow background.
+            assert!(doc.contains(r#"<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="1270000" cy="254000"/>"#), "{doc}");
+            assert!(doc.contains(r#"<a:solidFill><a:srgbClr val="FFFFCC"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/>"#));
+            // The content control is in the box, centred as the field's text is.
+            let inside = &doc[doc.find("<w:txbxContent>").unwrap()..doc.find("</w:txbxContent>").unwrap()];
+            assert!(inside.contains(r#"<w:jc w:val="center"/>"#) && inside.contains("<w:sdt>") && inside.contains(">Ann</w:t>"));
+            // The line grows to hold the box, which stands on the baseline:
+            // its run is not lowered (LibreOffice would lower the text in it).
+            assert!(doc.contains(r#"w:line="240" w:lineRule="atLeast""#));
+            assert!(!doc.contains("<w:position w:val=\"-"));
+            // The box reaches 6 pt below the label's baseline: the label is
+            // raised 6 pt, so that the box comes out at its place; the text
+            // in the box is not.
+            assert!(doc.contains(r#"<w:position w:val="12"/>"#) && doc.contains(">Name </w:t>"), "{doc}");
+            assert!(!inside.contains("<w:position"));
+        }
+    }
+
+    #[test]
+    fn radio_buttons_are_circles() {
+        let doc = document_xml(vec![field_paragraph(control(ControlKind::Check { checked: true, radio: true }))], LayoutMode::Flow);
+        assert!(doc.contains(r#"<w14:checkedState w14:val="25C9" w14:font="Segoe UI Symbol"/><w14:uncheckedState w14:val="25CB" w14:font="Segoe UI Symbol"/>"#));
+        assert!(doc.contains("<w:t>◉</w:t>"));
+        // As tall as the field.
+        assert!(doc.contains(r#"<w:sz w:val="40"/>"#));
+        let doc = document_xml(vec![field_paragraph(control(ControlKind::Check { checked: false, radio: false }))], LayoutMode::Flow);
+        assert!(doc.contains("<w:t>☐</w:t>") && doc.contains(r#"w14:font="MS Gothic""#));
+    }
+
+    #[test]
+    fn comb_letters_take_a_cell_each() {
+        let mut c = control(ControlKind::Text { value: "ab".into(), multiline: false });
+        c.comb = Some(5);
+        let doc = document_xml(vec![field_paragraph(c)], LayoutMode::Flow);
+        let inside = &doc[doc.find("<w:txbxContent>").unwrap()..doc.find("</w:txbxContent>").unwrap()];
+        // Cells of 20 pt: each letter is followed by the room to the middle
+        // of the next cell, and the first starts in the middle of the first.
+        let style = TextStyle { size: 10.0, ..Default::default() };
+        let (a, b) = (comb_advance('a', &style), comb_advance('b', &style));
+        assert!(inside.contains(&format!(r#"<w:ind w:left="{}"/>"#, tw((20.0 - a) / 2.0))), "{inside}");
+        assert!(inside.contains(&format!(r#"<w:spacing w:val="{}"/></w:rPr><w:t xml:space="preserve">a</w:t>"#, tw((20.0 - a) / 2.0 + (20.0 - b) / 2.0))));
+        assert!(!inside.contains(r#"<w:jc w:val="center"/>"#), "comb cells start at the left");
     }
 
     #[test]

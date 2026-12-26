@@ -381,9 +381,12 @@ pub fn build(pages: Vec<PageLayout>) -> Vec<FlowSection> {
                         // Column bottoms are a break for the next content.
                         at_break = true;
                     }
-                    other => {
+                    mut other => {
                         if !sections.last().unwrap().columns.is_empty() {
                             sections.push(new_section(Vec::new(), false));
+                        }
+                        if let Block::Paragraph(p) = &mut other {
+                            give_line_room(p, ml, mr);
                         }
                         let idx = append(&mut sections, vec![other], at_break, gap);
                         placed[bi] = idx.first().copied();
@@ -409,9 +412,54 @@ pub fn build(pages: Vec<PageLayout>) -> Vec<FlowSection> {
     sections
 }
 
+/// A paragraph of one line can come out a little wider in Word (another
+/// font's widths) and would then wrap onto a second line: it may reach into
+/// the page margin (keeping 6 pt of it) on the side away from its
+/// alignment, by the slack exact mode gives its frames (3% of the line and
+/// 0.6 of its size).
+pub(crate) fn give_line_room(p: &mut Paragraph, margin_left: f32, margin_right: f32) {
+    if p.n_lines != 1 || p.rtl || p.list.is_some() {
+        return;
+    }
+    let slack = 0.03 * p.bbox.width() + 0.6 * p.font_size;
+    let room = |margin: f32| slack.min((margin - 6.0).max(0.0));
+    match p.align {
+        Align::Left => p.indent_right -= room(margin_right),
+        Align::Right => p.indent_left -= room(margin_left),
+        Align::Center => {
+            let s = room(margin_left.min(margin_right)) / 2.0;
+            p.indent_left -= s;
+            p.indent_right -= s;
+        }
+        Align::Justify => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_on_its_own_may_reach_into_the_margin() {
+        let line = |align: Align| Paragraph { align, n_lines: 1, font_size: 20.0, bbox: Rect::new(100.0, 50.0, 300.0, 74.0), ..Default::default() };
+        // 3% of 200 pt and 0.6 of 20 pt: 18 pt, on the side away from the alignment.
+        let mut p = line(Align::Left);
+        give_line_room(&mut p, 72.0, 72.0);
+        assert_eq!((p.indent_left, p.indent_right), (0.0, -18.0));
+        let mut p = line(Align::Right);
+        give_line_room(&mut p, 72.0, 72.0);
+        assert_eq!((p.indent_left, p.indent_right), (-18.0, 0.0));
+        let mut p = line(Align::Center);
+        give_line_room(&mut p, 72.0, 72.0);
+        assert_eq!((p.indent_left, p.indent_right), (-9.0, -9.0));
+        // A narrow margin keeps 6 pt; paragraphs of several lines wrap as they did.
+        let mut p = line(Align::Left);
+        give_line_room(&mut p, 72.0, 10.0);
+        assert_eq!(p.indent_right, -4.0);
+        let mut p = Paragraph { n_lines: 2, ..line(Align::Left) };
+        give_line_room(&mut p, 72.0, 72.0);
+        assert_eq!(p.indent_right, 0.0);
+    }
 
     fn para(text: &str, lines: usize) -> Paragraph {
         Paragraph {

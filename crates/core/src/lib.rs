@@ -585,8 +585,9 @@ pub fn convert(
     let mut fields: crate::HashMap<usize, Vec<model::FormControl>> = Default::default();
     for raw in &mut raws {
         comments.extend(std::mem::take(&mut raw.comments).into_iter().map(|c| (raw.index, c)));
+        // The layout needs them too (a field's box makes its line taller).
         if !raw.fields.is_empty() {
-            fields.insert(raw.index, std::mem::take(&mut raw.fields));
+            fields.insert(raw.index, raw.fields.clone());
         }
     }
     // Each page's glyphs and pictures are let go as soon as its layout is

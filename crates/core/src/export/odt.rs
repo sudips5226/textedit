@@ -452,7 +452,7 @@ impl<'a> Odt<'a> {
                     flush(&mut out, &mut span);
                     let v = match &control.kind {
                         ControlKind::Text { value, .. } | ControlKind::Dropdown { value, .. } => value.clone(),
-                        ControlKind::Check { checked } => if *checked { "☒" } else { "☐" }.to_string(),
+                        ControlKind::Check { checked, radio } => ControlKind::symbol(*checked, *radio).to_string(),
                     };
                     let name = self.text_style(style);
                     let t = spaced(&v, &mut after_space);

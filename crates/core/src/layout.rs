@@ -76,6 +76,51 @@ fn is_list_marker(s: &str) -> bool {
     numeric || alpha || roman
 }
 
+/// What the form field boxes on one hard line of a paragraph do to it in
+/// Word, where a box stands on the baseline: the line's other text is
+/// raised by `lower` (how far the boxes reach below the text's baseline on
+/// the page), which lowers the boxes to their place; the tallest box rises
+/// `rise` above the text's top. The line is `lower + rise` taller.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BoxLine {
+    pub rise: f32,
+    pub lower: f32,
+}
+
+/// For each hard line of a paragraph, what its form field boxes do to it
+/// (`above`: the height of the line's text above its baseline).
+pub fn field_box_lines(fields: &[FormControl], inlines: &[Inline], above: f32) -> Vec<BoxLine> {
+    // Per line: the deepest box below the baseline, the tallest box.
+    let mut lines: Vec<(f32, f32)> = vec![(0.0, 0.0)];
+    let note = |lines: &mut Vec<(f32, f32)>, c: &FormControl| {
+        if c.boxed() {
+            let last = lines.last_mut().unwrap();
+            *last = (last.0.max(c.below.max(0.0)), last.1.max(c.height));
+        }
+    };
+    for inl in inlines {
+        match inl {
+            Inline::LineBreak => lines.push((0.0, 0.0)),
+            Inline::Control { control, .. } => note(&mut lines, control),
+            Inline::Text { text, .. } => {
+                for ch in text.chars() {
+                    match ch {
+                        '\n' => lines.push((0.0, 0.0)),
+                        c if (c as u32) >= CONTROL_BASE => {
+                            if let Some(control) = fields.get((c as u32 - CONTROL_BASE) as usize) {
+                                note(&mut lines, control);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    lines.into_iter().map(|(lower, height)| BoxLine { lower, rise: (height - lower - above).max(0.0) }).collect()
+}
+
 /// Whether two boxes with the given baselines and font sizes sit on the same
 /// text line. Smaller raised/lowered text (super/subscripts) counts as well.
 fn same_line(a_box: &Rect, a_base: f32, a_size: f32, b_box: &Rect, b_base: f32, b_size: f32) -> bool {
@@ -1571,9 +1616,13 @@ impl Emitter<'_> {
 
     fn place_paragraph(&self, mut p: Paragraph, cursor: &mut Cursor, out: &mut Vec<Block>) {
         let pitch = p.line_pitch.unwrap_or(1.2 * p.font_size);
-        let top = p.first_baseline - pitch + DESCENT * p.font_size;
+        // Form field boxes make their lines taller (see BoxLine): the first
+        // line's top is its tallest box's.
+        let boxes = field_box_lines(&self.raw().fields, &p.inlines, pitch - DESCENT * p.font_size);
+        let first_rise = boxes.first().map_or(0.0, |b| b.rise);
+        let top = p.first_baseline - pitch + DESCENT * p.font_size - first_rise;
         p.space_before = (top - cursor.y).max(0.0);
-        cursor.y = cursor.y.max(top) + pitch * p.n_lines as f32;
+        cursor.y = cursor.y.max(top) + pitch * p.n_lines as f32 + boxes.iter().map(|b| b.rise + b.lower).sum::<f32>();
         out.push(Block::Paragraph(p));
     }
 
@@ -2898,6 +2947,11 @@ pub fn detect_headings(pages: &mut [PageLayout]) {
             return false;
         }
         let text = p.plain_text();
+        // A label with a form field beside it (the field's text may be
+        // larger than the label's) is no heading.
+        if text.chars().any(|c| c as u32 >= CONTROL_BASE) || p.inlines.iter().any(|i| matches!(i, Inline::Control { .. })) {
+            return false;
+        }
         let len = text.trim().chars().count();
         p.font_size >= body * 1.18 && p.n_lines <= 3 && len > 0 && len < 160 && text.chars().any(|c| c.is_alphabetic())
     };
@@ -2940,6 +2994,81 @@ pub fn detect_headings(pages: &mut [PageLayout]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn text_field(height: f32, multiline: bool) -> FormControl {
+        FormControl {
+            name: "notes".into(),
+            kind: ControlKind::Text { value: String::new(), multiline },
+            width: 200.0,
+            height,
+            align: Align::Left,
+            comb: None,
+            border: Some((Rgb(0, 0, 0), 1.0)),
+            fill: None,
+            inset: 2.0,
+            below: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_field_box_makes_its_line_taller() {
+        let fields = vec![text_field(30.0, false), text_field(9.0, false)];
+        let placeholder = |i: u32| char::from_u32(CONTROL_BASE + i).unwrap();
+        let text = |t: String| Inline::Text { text: t, style: TextStyle::default(), link: None, pdf_width: 0.0, pdf_tracking: 0.0 };
+        let inlines = vec![text(format!("Name {}", placeholder(0))), Inline::LineBreak, text(format!("Age {}", placeholder(1)))];
+        // 10 pt of text above the baseline. The first box reaches 8 pt below
+        // the baseline: the line's text is raised 8 pt, and the 30 pt box
+        // rises 12 pt above the text. The second box (9 pt, 2 below) fits.
+        let mut fields = fields;
+        fields[0].below = 8.0;
+        fields[1].below = 2.0;
+        assert_eq!(field_box_lines(&fields, &inlines, 10.0), vec![BoxLine { rise: 12.0, lower: 8.0 }, BoxLine { rise: 0.0, lower: 2.0 }]);
+        // A check box is a symbol of the text's height.
+        let mut check = fields[0].clone();
+        check.kind = ControlKind::Check { checked: false, radio: false };
+        assert_eq!(field_box_lines(&[check], &inlines[..1], 10.0), vec![BoxLine::default()]);
+    }
+
+    #[test]
+    fn a_tall_field_starts_where_its_box_does() {
+        // A label, then a box for several lines from y 110 to 158 standing on
+        // its own line.
+        let mut raw = page_with_text(&[("Notes about the visit", 72.0, 100.0, 11.0), ("Signed", 72.0, 190.0, 11.0)]);
+        raw.fields.push(text_field(48.0, true));
+        let ch = char::from_u32(CONTROL_BASE).unwrap();
+        raw.glyphs.push(Glyph { ch, bbox: Rect::new(72.0, 110.0, 272.0, 158.0), baseline: 158.0, style: 0, space_before: true, link: None });
+        let layout = analyse_page(&raw, &LayoutOptions::default());
+        let mut paragraphs = Vec::new();
+        for b in &layout.blocks {
+            if let Block::Paragraph(p) = b {
+                paragraphs.push(p.clone());
+            }
+        }
+        let field = paragraphs.iter().find(|p| p.plain_text().contains(ch)).expect("the field's paragraph");
+        // The label ends about 3 pt below its baseline (102.6): the box's top is 7 pt further down.
+        assert!((4.0..=10.0).contains(&field.space_before), "{}", field.space_before);
+    }
+
+    #[test]
+    fn a_label_with_a_field_is_no_heading() {
+        let para = |text: String, size: f32| {
+            Block::Paragraph(Paragraph {
+                inlines: vec![Inline::Text { text, style: TextStyle { size, ..Default::default() }, link: None, pdf_width: 0.0, pdf_tracking: 0.0 }],
+                font_size: size,
+                n_lines: 1,
+                ..Default::default()
+            })
+        };
+        let field = char::from_u32(CONTROL_BASE).unwrap();
+        let mut blocks: Vec<Block> = (0..8).map(|i| para(format!("Body text of the form, line {i}."), 10.0)).collect();
+        blocks.push(para(format!("Your name {field}"), 14.0));
+        blocks.push(para("Personal details".into(), 14.0));
+        let mut pages = vec![PageLayout { width: 612.0, height: 792.0, blocks, ..Default::default() }];
+        detect_headings(&mut pages);
+        let level = |b: &Block| if let Block::Paragraph(p) = b { p.heading } else { None };
+        assert_eq!(level(&pages[0].blocks[8]), None);
+        assert!(level(&pages[0].blocks[9]).is_some());
+    }
 
     fn page_with_text(lines: &[(&str, f32, f32, f32)]) -> RawPage {
         // (text, x, baseline, size)

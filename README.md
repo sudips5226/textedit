@@ -26,7 +26,7 @@ tables (`.xlsx`).
 | Styles | **paragraph styles** built from the document: Normal from the body text, Heading 1–6, Caption, Footnote Text, TOC 1–3 and recurring formats; runs only carry what differs from their style, so restyling the document in Word works |
 | Structure | multi-column layouts (recursive XY-cut, reading order preserved); **Word lists** (bullets, numbers, letters, roman numerals, nested levels) instead of typed markers; **headers and footers** from repeated page tops/bottoms, with **PAGE/NUMPAGES fields**, a distinct first page, even/odd pages of two-sided layouts, roman-numbered front matter and chapter openings without header; **running heads** (the chapter or section title beside the page number) become **STYLEREF fields** that follow the headings, or else headers of their own page by page; **footnotes** whose markers appear in the text |
 | Navigation | the **PDF outline** sets heading levels and bookmarks (Word's navigation pane mirrors it); **links inside the document** become hyperlinks to bookmarks; **tables of contents** become TOC paragraphs with dot leaders, links to the headings and a TOC field Word can update |
-| Review & forms | sticky notes and commented markup become **Word comments** (author, date); highlight, underline, squiggly and strike-out annotations format the text they cover, in **their own colours** (highlights as shading, coloured and wavy underlines); **free-text notes become text boxes** with their font, colour, fill and border, editable in Word; callouts, ink, shapes and stamps are kept as transparent pictures over the page (on a framed box or table cell they are anchored in it, so they move with it); **form fields** (text, check boxes, radio buttons, lists) become **content controls** with their values |
+| Review & forms | sticky notes and commented markup become **Word comments** (author, date); highlight, underline, squiggly and strike-out annotations format the text they cover, in **their own colours** (highlights as shading, coloured and wavy underlines); **free-text notes become text boxes** with their font, colour, fill and border, editable in Word; callouts, ink, shapes and stamps are kept as transparent pictures over the page (on a framed box or table cell they are anchored in it, so they move with it); **form fields** (text, check boxes, radio buttons, lists) become **content controls** with their values: a text or list field sits in a **box of its size** beside its label, with its border, background, font, size, colour and alignment (the frame a page draws round a field becomes its border), comb fields space their letters cell by cell, check boxes and **radio buttons (circles)** are as tall as the field and show whether they are ticked |
 | Scripts | **right-to-left** Hebrew and Arabic (visual → logical order, mirrored brackets, Arabic presentation forms and lam-alef ligatures normalised, bidi paragraphs and tables, **Word lists** with numbers, bullets, Hebrew or Arabic letters and nested levels, indented from the right); **rotated text** and **vertical East Asian text** as positioned text boxes |
 | Equations | maths fonts (TeX, Cambria Math, STIX …) become **native Word equations (OMML)**: fractions, radicals, sums/integrals with limits, super/subscripts, inline and display; **matrices** and **case distinctions** become Word matrices inside growing delimiters, and the lines of an **aligned block** (`align`) one equation with the lines lined up at their relation signs |
 | Tables | ruled tables with merged cells (row/column spans), per-edge borders, cell shading; **framed, shaded boxes** stay boxes (not a highlight on their text), with a picture beside their text kept in its place instead of on lines of its own; **booktabs tables** (horizontal rules only); whitespace-aligned tables (invoices, statements) with per-column alignment; a distinct first row repeats as **header row** on every page |
@@ -40,7 +40,9 @@ Three layout modes:
   become borderless tables and text reflows naturally when edited. Each PDF
   page stays one Word page: a page number or note alone at the foot of the
   page is placed there as a frame, so a body that comes out a little longer
-  in Word does not push it onto a page of its own.
+  in Word does not push it onto a page of its own. A line on its own (a
+  title) may reach a little into the margin rather than wrap when Word's
+  font is a little wider.
 * **Continuous** (`-m continuous`): one flowing document. Sections only start
   where the page size or the number of text columns changes, text columns
   become **Word columns**, and paragraphs and tables that the PDF broke
@@ -1285,6 +1287,14 @@ notes, all comments).
   whose text is written upright is converted as it is written: the Word page
   has the unturned size, with the text upright, instead of turning with the
   page as a viewer shows it.
+* **Form fields.** A field's box stands on its line's baseline in Word, so
+  the label and other text on its line are raised instead, to keep the box
+  where the PDF has it: copied out, that text keeps the raise. A field for
+  several lines is a line of its own, below a label beside it (in a table
+  cell, beside it). Comb fields keep their letters in their cells but the
+  lines between the cells are not drawn. Check boxes use MS Gothic and radio
+  buttons Segoe UI Symbol (Word's own choice): where those fonts are missing,
+  the symbol of another font can look smaller.
 * **Annotations.** Strike-out colours are not kept (Word strikes in the text
   colour); free-text callouts are kept as pictures, with their arrows. Some
   viewers (LibreOffice among them) draw every underline in the text colour.

@@ -376,7 +376,7 @@ impl<'a> Md<'a> {
                 Inline::Control { control, style } => {
                     let v = match &control.kind {
                         ControlKind::Text { value, .. } | ControlKind::Dropdown { value, .. } => value.clone(),
-                        ControlKind::Check { checked } => if *checked { "☒" } else { "☐" }.to_string(),
+                        ControlKind::Check { checked, radio } => ControlKind::symbol(*checked, *radio).to_string(),
                     };
                     text_run(&mut out, &mut open, &mut space, &v, style);
                 }

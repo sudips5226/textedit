@@ -269,7 +269,7 @@ impl<'a> Html<'a> {
                     flush(&mut out, &mut run);
                     let v = match &control.kind {
                         ControlKind::Text { value, .. } => value.clone(),
-                        ControlKind::Check { checked } => if *checked { "☒" } else { "☐" }.to_string(),
+                        ControlKind::Check { checked, radio } => ControlKind::symbol(*checked, *radio).to_string(),
                         ControlKind::Dropdown { value, .. } => value.clone(),
                     };
                     let _ = write!(out, r#"<span class="field">{}</span>"#, xml(&v));

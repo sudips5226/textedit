@@ -538,6 +538,7 @@ pub fn extract_page(
     }
     stats.image_coverage = (image_area / page_rect.area().max(1.0)).min(1.0);
 
+    absorb_field_frames(&mut raw, &mut paths);
     classify_paths(&mut raw, &paths, &mut graphic_hints, &page_rect);
 
     // Content outside the crop box is invisible: drop it, clip the rest.
@@ -879,6 +880,66 @@ fn dedupe_fake_bold(raw: &mut RawPage) {
 }
 
 /// Turns path objects into rules, filled boxes or graphic hints.
+/// The paths that draw a form field's frame on the page (its border, a
+/// sunken edge, its background) belong to the field: they leave the page
+/// (as rules they would cut the field and its label into a table; as a
+/// drawing they would be lost or pictured), and the field takes their
+/// extent and colours. A path belongs to a field when it lies within 4.5 pt
+/// of the field's widget and runs along most of its width or height.
+fn absorb_field_frames(raw: &mut RawPage, paths: &mut Vec<PathInfo>) {
+    for (i, control) in raw.fields.iter_mut().enumerate() {
+        let Some(ch) = char::from_u32(CONTROL_BASE + i as u32) else { continue };
+        let Some(glyph) = raw.glyphs.iter_mut().find(|g| g.ch == ch) else { continue };
+        let widget = glyph.bbox;
+        let near = widget.expand(4.5);
+        let mut frame: Option<Rect> = None;
+        let mut border: Option<(Rgb, f32)> = None;
+        let mut fill: Option<Rgb> = None;
+        paths.retain(|p| {
+            let along = p.bbox.width() >= 0.8 * widget.width() || p.bbox.height() >= 0.8 * widget.height();
+            if p.opaque || !along || !near.contains(&p.bbox) || !(p.stroked || p.filled) {
+                return true;
+            }
+            let rect_like = !p.has_curves && (4..=6).contains(&p.segments);
+            let solid = p.filled && !p.stroked && rect_like && p.bbox.area() >= 0.6 * widget.area();
+            if solid {
+                if !p.fill.is_near_white() {
+                    fill = Some(p.fill);
+                }
+            } else {
+                let (color, width) = if p.stroked {
+                    (p.stroke, p.stroke_width.max(0.5))
+                } else if rect_like {
+                    // An edge drawn as a thin filled bar.
+                    (p.fill, p.bbox.width().min(p.bbox.height()).clamp(0.5, 3.0))
+                } else {
+                    // An outline drawn as a filled band (a sunken edge).
+                    (p.fill, 1.0)
+                };
+                // The darkest edge is the border.
+                if border.is_none_or(|(c, _)| color.luminance() < c.luminance()) {
+                    border = Some((color, width));
+                }
+            }
+            frame = Some(frame.map_or(p.bbox, |f| f.union(&p.bbox)));
+            false
+        });
+        let Some(frame) = frame else { continue };
+        let b = frame.union(&widget);
+        control.width = b.width();
+        control.height = b.height();
+        control.border = control.border.or(border.filter(|(c, _)| !c.is_near_white()));
+        control.fill = control.fill.or(fill);
+        // The text keeps its place inside the widget.
+        control.inset = (control.inset + (widget.x0 - b.x0)).clamp(2.0, 8.0);
+        if glyph.baseline >= widget.y1 - 0.01 {
+            glyph.baseline = b.y1;
+        }
+        control.below = b.y1 - glyph.baseline;
+        glyph.bbox = b;
+    }
+}
+
 fn classify_paths(raw: &mut RawPage, paths: &[PathInfo], hints: &mut Vec<Rect>, page: &Rect) {
     for p in paths.iter().filter(|p| !p.opaque) {
         let b = p.bbox;
@@ -1251,6 +1312,55 @@ mod tests {
 
     fn glyph_at(ch: char, x0: f32, x1: f32) -> Glyph {
         Glyph { ch, bbox: Rect::new(x0, 10.0, x1, 22.0), baseline: 20.0, style: 0, space_before: false, link: None }
+    }
+
+    #[test]
+    fn a_frame_drawn_round_a_field_belongs_to_it() {
+        let widget = Rect::new(100.0, 100.0, 200.0, 116.0);
+        let mut raw = RawPage { width: 612.0, height: 792.0, ..Default::default() };
+        raw.fields.push(FormControl {
+            name: "name".into(),
+            kind: ControlKind::Text { value: String::new(), multiline: false },
+            width: widget.width(),
+            height: widget.height(),
+            align: Align::Left,
+            comb: None,
+            border: None,
+            fill: None,
+            inset: 2.0,
+            below: 4.0,
+        });
+        let ch = char::from_u32(CONTROL_BASE).unwrap();
+        raw.glyphs.push(Glyph { ch, bbox: widget, baseline: 112.0, style: 0, space_before: true, link: None });
+        let path = |bbox: Rect, stroked: bool, filled: bool, color: Rgb, segments: usize| PathInfo {
+            bbox,
+            stroked,
+            filled,
+            fill: color,
+            stroke: color,
+            stroke_width: 1.0,
+            segments,
+            has_curves: false,
+            cmds: None,
+            opaque: false,
+        };
+        let mut paths = vec![
+            // The field's background, a sunken edge drawn as a filled band
+            // and its border, a little outside the widget.
+            path(Rect::new(98.0, 98.0, 202.0, 118.0), false, true, Rgb(230, 230, 230), 5),
+            path(Rect::new(97.5, 97.5, 202.5, 118.5), false, true, Rgb(128, 128, 128), 7),
+            path(Rect::new(97.0, 97.0, 203.0, 119.0), true, false, Rgb(0, 0, 0), 5),
+            // A rule under the next line of text is not the field's.
+            path(Rect::new(72.0, 140.0, 540.0, 141.0), true, false, Rgb(0, 0, 0), 2),
+        ];
+        absorb_field_frames(&mut raw, &mut paths);
+        assert_eq!(paths.len(), 1);
+        let f = &raw.fields[0];
+        assert_eq!((f.width, f.height), (106.0, 22.0));
+        assert_eq!((f.border, f.fill), (Some((Rgb(0, 0, 0), 1.0)), Some(Rgb(230, 230, 230))));
+        assert_eq!(raw.glyphs[0].bbox, Rect::new(97.0, 97.0, 203.0, 119.0));
+        assert_eq!(raw.glyphs[0].baseline, 112.0, "the text keeps its line");
+        assert_eq!(f.below, 7.0, "the frame reaches 7 pt below it");
     }
 
     #[test]

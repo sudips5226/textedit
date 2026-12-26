@@ -44,7 +44,9 @@ fn main() -> anyhow::Result<()> {
             continue;
         }
         let page = doc.pages().get(i as PdfPageIndex)?;
-        let (raw, stats) = extract::extract_page(&doc, &page, i, &ExtractOptions::default())?;
+        // The annotations' and form fields' settings, as a conversion reads them.
+        let opts = ExtractOptions { annotations: pdf2word_core::annots::read_details(std::path::Path::new(&args[1]), None).map(std::sync::Arc::new), ..Default::default() };
+        let (raw, stats) = extract::extract_page(&doc, &page, i, &opts)?;
         println!("=== page {} ({}x{}) glyphs={} images={} rules={} boxes={} stats={:?}", i + 1, raw.width, raw.height, raw.glyphs.len(), raw.images.len(), raw.rules.len(), raw.boxes.len(), stats);
         if std::env::var("DUMP_GLYPHS").is_ok() {
             for g in &raw.glyphs {
