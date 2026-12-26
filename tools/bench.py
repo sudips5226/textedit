@@ -15,9 +15,12 @@ keep their best time, so a moment's slowness of a shared machine does not
 count; conversions take seconds and are timed once.
 
 `compare` looks at how each step grows from the book to the ten books. The
-growth does not depend on the machine, unlike the times themselves: a step
-that grew much faster than in the baseline (a page that reads the whole
-document again, a search that reads every page twice) fails the check. The
+growth depends far less on the machine than the times themselves: a step
+whose time on the ten books is much more than the baseline's growth makes
+of this run's time on the book (a page that reads the whole document again,
+a search that reads every page twice) fails the check. A fixed allowance
+(`GROWTH_SLACK`) covers what machines differ in most on a large file:
+saving an edit copies the whole file, which a CI runner does more slowly. The
 times are shown next to the baseline's and only reported when they are
 several times slower, since machines differ.
 
@@ -48,8 +51,13 @@ RUNS = [
 # Steps shorter than this on the long document are not judged: their
 # growth is mostly noise.
 FLOOR = 0.25
-# A step may grow this many times more than in the baseline before it fails.
+# A step may grow this many times more than in the baseline before it fails,
+# with GROWTH_SLACK seconds more on the ten books: copying the 55 MB file
+# (saving an edit) takes a CI runner 0.1-0.15 s longer than the machine the
+# baseline was made on, which doubles the growth of a step that takes 0.04 s
+# on the book.
 GROWTH_TOLERANCE = 1.6
+GROWTH_SLACK = 0.15
 # Times this many times the baseline's are reported (not failed).
 SLOWER = 3.0
 # A step may need this many times the baseline's memory, plus MEMORY_SLACK
@@ -141,7 +149,8 @@ def compare(args):
         g, bg = growth(new, s), growth(base, s)
         if g is None or bg is None or b < FLOOR:
             continue
-        if g > bg * GROWTH_TOLERANCE:
+        a = max(new["book"]["steps"][s], 0.005)
+        if b > a * bg * GROWTH_TOLERANCE + GROWTH_SLACK:
             failed.append(f"{s}: {g:.1f}× from the book to ten books (baseline {bg:.1f}×)")
         bb = base["ten books"]["steps"].get(s)
         if bb and b > bb * SLOWER:

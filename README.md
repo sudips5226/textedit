@@ -1128,7 +1128,9 @@ check. The figures below are from one Linux machine (4 cores):
 
 Machines differ, so the check does not judge the times: it fails when a step
 grows from the book to the ten books more than 1.6 times as much as in
-`eval/bench-baseline.json` (a page that reads the whole document again, say).
+`eval/bench-baseline.json` (a page that reads the whole document again, say),
+with 0.15 s more allowed on the ten books for copying the file when an edit
+is saved, which CI's machines do more slowly.
 The memory a step allocates does not depend on the machine: the check fails
 when a step on the ten books needs more than 1.5 times the baseline's, plus
 20 MB.
