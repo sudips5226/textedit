@@ -889,12 +889,15 @@ pub struct StructureBox {
     pub label: String,
 }
 
-/// Extraction options with the annotations' colours and styles read from
-/// the file (once for all pages).
+/// Extraction options with the annotations' colours and styles and the
+/// fonts' textless codes read from the file (once for all pages).
 fn with_annotation_details(opts: &extract::ExtractOptions, input: &Path, password: Option<&str>) -> extract::ExtractOptions {
     let mut o = opts.clone();
     if o.annotations.is_none() {
         o.annotations = annots::read_details(input, password).map(std::sync::Arc::new);
+    }
+    if o.textless.is_none() {
+        o.textless = Some(std::sync::Arc::new(embed::textless_codes(input, password)));
     }
     o
 }

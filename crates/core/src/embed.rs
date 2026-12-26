@@ -77,6 +77,44 @@ fn stream_data(o: Option<&Object>) -> Option<Vec<u8>> {
     }
 }
 
+/// The codes of composite (Type0) fonts whose ToUnicode entry is empty
+/// (`<03f2> <>`), by font name. Writers that shape text with HarfBuzz
+/// (WeasyPrint) give a cluster's whole text to its first glyph and none to
+/// the others; PDFium then reports such a glyph as the character numbered
+/// like its code (U+03F2 "ϲ"), which the page does not show. Codes that
+/// another entry maps to that same character are left out.
+pub fn textless_codes(path: &Path, password: Option<&str>) -> HashMap<String, HashSet<u32>> {
+    let is_type0 = |d: &lopdf::Dictionary| matches!(d.get(b"Subtype"), Ok(Object::Name(n)) if n == b"Type0") && d.has(b"ToUnicode");
+    let doc = match crate::edit::lazy::load_matching(path, password, b"ToUnicode", is_type0) {
+        Some(doc) => doc,
+        None => {
+            let Ok(bytes) = std::fs::read(path) else { return HashMap::default() };
+            let loaded = match password {
+                Some(p) => Document::load_mem_with_options(&bytes, lopdf::LoadOptions::with_password(p)),
+                None => Document::load_mem(&bytes),
+            };
+            let Ok(doc) = loaded else { return HashMap::default() };
+            doc
+        }
+    };
+    let mut out: HashMap<String, HashSet<u32>> = HashMap::default();
+    for object in doc.objects.values() {
+        let Some(font) = as_dict(Some(object)) else { continue };
+        if name_of(dict_get(&doc, font, b"Subtype")) != Some(b"Type0") {
+            continue;
+        }
+        let Some(cmap) = stream_data(dict_get(&doc, font, b"ToUnicode")).map(|d| parse_cmap(&d)) else { continue };
+        let shown: HashSet<u32> = cmap.values().flat_map(|t| t.chars()).map(|c| c as u32).collect();
+        let empty: HashSet<u32> = cmap.iter().filter(|(code, text)| text.is_empty() && !shown.contains(code)).map(|(code, _)| *code).collect();
+        if empty.is_empty() {
+            continue;
+        }
+        let name = name_of(dict_get(&doc, font, b"BaseFont")).map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default();
+        out.entry(name).or_default().extend(empty);
+    }
+    out
+}
+
 /// Reads all embedded font programs of a PDF (Type 1 and CFF ones rebuilt as
 /// TrueType).
 pub fn read_pdf_fonts(path: &Path, password: Option<&str>) -> anyhow::Result<Vec<PdfFontProgram>> {
@@ -1047,6 +1085,40 @@ pub fn font_key(data: &[u8], salt: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn textless_codes_of_composite_fonts() {
+        // A Type0 font whose map gives one glyph a cluster's whole text and
+        // the cluster's other glyphs none (as WeasyPrint writes Arabic).
+        use lopdf::{dictionary, Stream};
+        let mut doc = Document::with_version("1.7");
+        let cmap = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+            1 begincodespacerange <0000> <ffff> endcodespacerange\n\
+            4 beginbfchar <0003> <> <03f2> <> <0041> <> <03a3> <062d064e0628064a0628064a0020> endbfchar\n\
+            1 beginbfchar <0042> <0041> endbfchar\nendcmap";
+        let to_unicode = doc.add_object(Stream::new(dictionary! {}, cmap.to_vec()));
+        let font = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "DWGDXP+TimesNewRoman",
+            "Encoding" => "Identity-H", "ToUnicode" => to_unicode,
+        });
+        let pages = doc.new_object_id();
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "MediaBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+        });
+        doc.objects.insert(pages, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }));
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", catalog);
+        let path = std::env::temp_dir().join(format!("pdf2word-textless-{}.pdf", std::process::id()));
+        doc.save(&path).unwrap();
+        let codes = textless_codes(&path, None);
+        let _ = std::fs::remove_file(&path);
+        let mut got: Vec<u32> = codes.get("DWGDXP+TimesNewRoman").map(|s| s.iter().copied().collect()).unwrap_or_default();
+        got.sort();
+        // 0x41 stays: another glyph's text is "A" (U+0041), so PDFium's
+        // character for it may be real.
+        assert_eq!(got, vec![0x3, 0x3f2]);
+    }
 
     #[test]
     fn cmap_parsing() {

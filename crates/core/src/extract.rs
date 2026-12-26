@@ -174,6 +174,10 @@ pub struct ExtractOptions {
     /// (see [`crate::annots::read_details`]); without them highlights are
     /// yellow and free text stays a picture.
     pub annotations: Option<std::sync::Arc<Vec<Vec<crate::annots::AnnotDetail>>>>,
+    /// Codes that the ToUnicode maps of composite fonts give no text, by font
+    /// name (see [`crate::embed::textless_codes`]): PDFium shows them as the
+    /// character with that number, which is not on the page.
+    pub textless: Option<std::sync::Arc<HashMap<String, crate::HashSet<u32>>>>,
 }
 
 impl Default for ExtractOptions {
@@ -185,6 +189,7 @@ impl Default for ExtractOptions {
             max_image_px: 2400,
             vector_shapes: true,
             annotations: None,
+            textless: None,
         }
     }
 }
@@ -329,6 +334,11 @@ pub fn extract_page(
             // PDFium reports end-of-line hyphenation hyphens as U+0002.
             let c = if c == '\u{2}' { '\u{AD}' } else { c };
             let font_name = ch.font_name();
+            // A glyph the PDF gives no text (the rest of a cluster whose
+            // text another glyph carries): PDFium made up a character.
+            if opts.textless.as_ref().and_then(|t| t.get(&font_name)).is_some_and(|codes| codes.contains(&(c as u32))) {
+                continue;
+            }
             // TeX's extension font stores big operators at ASCII positions.
             let c = if font_name.to_ascii_lowercase().contains("cmex") { crate::math::cmex_char(c) } else { c };
             if c == '\u{3}' {
@@ -487,6 +497,7 @@ pub fn extract_page(
     if raw.glyphs.len() < invisible.len() {
         raw.glyphs.extend(invisible);
     }
+    drop_cluster_duplicates(&mut raw);
     dedupe_fake_bold(&mut raw);
 
     // ---------------------------------------------------------------- annotations
@@ -686,15 +697,113 @@ pub fn encode_image(img: &DynamicImage, max_px: u32) -> Option<ImageData> {
     Some(ImageData { bytes: buf.into_inner().into(), ext, px_width: w, px_height: h })
 }
 
+fn box_key(r: &Rect) -> (i64, i64, i64, i64) {
+    let k = |v: f32| (v * 100.0).round() as i64;
+    (k(r.x0), k(r.y0), k(r.x1), k(r.y1))
+}
+
+/// The characters of one glyph that the PDF maps to several (a ligature
+/// such as "ff" or "ffi", or a cluster of a shaped script given its whole
+/// text), which PDFium reports one by one in the glyph's box: glyphs that
+/// share their exact box with the one before or after them, or with a glyph
+/// of another character.
+fn in_clusters(raw: &RawPage) -> Vec<bool> {
+    let mut groups: HashMap<(i64, i64, i64, i64), Vec<usize>> = HashMap::default();
+    for (i, g) in raw.glyphs.iter().enumerate() {
+        groups.entry(box_key(&g.bbox)).or_default().push(i);
+    }
+    let mut out = vec![false; raw.glyphs.len()];
+    for idx in groups.values() {
+        if idx.iter().any(|&i| raw.glyphs[i].ch != raw.glyphs[idx[0]].ch) {
+            for &i in idx {
+                out[i] = true;
+            }
+        }
+    }
+    for i in 1..raw.glyphs.len() {
+        if box_key(&raw.glyphs[i].bbox) == box_key(&raw.glyphs[i - 1].bbox) {
+            out[i] = true;
+            out[i - 1] = true;
+        }
+    }
+    out
+}
+
+fn rtl_letter(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+/// Letters that a PDF maps onto a glyph of another script besides the
+/// glyph's own, when they stand elsewhere on the page too. Writers that
+/// shape text with HarfBuzz (WeasyPrint) give the first glyph of a cluster
+/// the cluster's whole text, so where a line mixes scripts the "h" of
+/// "habibi" can carry "حَبيبي h" while the Arabic word's own glyphs carry it
+/// again: the word would show twice, once inside "habibi".
+fn drop_cluster_duplicates(raw: &mut RawPage) {
+    let clustered = in_clusters(raw);
+    if !clustered.contains(&true) {
+        return;
+    }
+    let mut groups: HashMap<(i64, i64, i64, i64), Vec<usize>> = HashMap::default();
+    for (i, g) in raw.glyphs.iter().enumerate() {
+        if clustered[i] {
+            groups.entry(box_key(&g.bbox)).or_default().push(i);
+        }
+    }
+    let mut drop = vec![false; raw.glyphs.len()];
+    let mut keys: Vec<_> = groups.keys().copied().collect();
+    keys.sort();
+    for key in keys {
+        let idx = &groups[&key];
+        let letter = |i: usize| raw.glyphs[i].ch.is_alphanumeric() || rtl_letter(raw.glyphs[i].ch);
+        let (rtl, ltr): (Vec<usize>, Vec<usize>) = idx.iter().copied().filter(|&i| letter(i)).partition(|&i| rtl_letter(raw.glyphs[i].ch));
+        if rtl.is_empty() || ltr.is_empty() {
+            continue;
+        }
+        // The glyph's own script is that of the nearest letter beside it on
+        // its line; the other script's letters are the cluster's text.
+        let g0 = &raw.glyphs[idx[0]];
+        let size = g0.bbox.height().max(1.0);
+        let gap = |g: &Glyph| (g.bbox.x0 - g0.bbox.x1).max(g0.bbox.x0 - g.bbox.x1).max(0.0);
+        let neighbour = raw
+            .glyphs
+            .iter()
+            .enumerate()
+            .filter(|(i, g)| !idx.contains(i) && !drop[*i] && (g.baseline - g0.baseline).abs() < 0.35 * size && letter(*i))
+            .min_by(|a, b| gap(a.1).total_cmp(&gap(b.1)));
+        let Some((_, n)) = neighbour else { continue };
+        let extra = if rtl_letter(n.ch) { &ltr } else { &rtl };
+        let text: String = extra.iter().map(|&i| raw.glyphs[i].ch).collect();
+        let reversed: String = text.chars().rev().collect();
+        let elsewhere: String = raw.glyphs.iter().enumerate().filter(|(i, _)| !idx.contains(i) && !drop[*i]).map(|(_, g)| g.ch).collect();
+        if elsewhere.contains(&text) || elsewhere.contains(&reversed) {
+            for &i in extra {
+                drop[i] = true;
+            }
+        }
+    }
+    let mut k = 0;
+    raw.glyphs.retain(|_| {
+        let keep = !drop[k];
+        k += 1;
+        keep
+    });
+}
+
 /// Text drawn twice with a tiny offset ("fake bold") is collapsed into a single bold glyph.
 fn dedupe_fake_bold(raw: &mut RawPage) {
     if raw.glyphs.len() < 2 {
         return;
     }
+    // The characters of one glyph share its box: they are not drawn twice.
+    let clustered = in_clusters(raw);
     let mut buckets: HashMap<(char, i32), Vec<usize>> = HashMap::default();
     let mut remove = vec![false; raw.glyphs.len()];
     let mut make_bold: Vec<usize> = Vec::new();
     for i in 0..raw.glyphs.len() {
+        if clustered[i] {
+            continue;
+        }
         let g = &raw.glyphs[i];
         let key = (g.ch, (g.baseline / 2.0).round() as i32);
         let size = raw.styles[g.style].size;
@@ -1093,6 +1202,52 @@ pub fn render_page(page: &PdfPage, dpi: f32) -> anyhow::Result<DynamicImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn glyph_at(ch: char, x0: f32, x1: f32) -> Glyph {
+        Glyph { ch, bbox: Rect::new(x0, 10.0, x1, 22.0), baseline: 20.0, style: 0, space_before: false, link: None }
+    }
+
+    #[test]
+    fn cluster_text_is_kept_once() {
+        // "habibi حَبيبي" as WeasyPrint writes it: the "h" carries the Arabic
+        // word too (same box, PDFium reports the characters one by one), and
+        // the word's own glyph carries it again in its box.
+        let mut raw = RawPage { width: 200.0, height: 100.0, ..Default::default() };
+        raw.styles.push(TextStyle { size: 12.0, ..Default::default() });
+        raw.glyphs = vec![
+            glyph_at('h', 62.0, 70.0),
+            glyph_at('a', 70.0, 78.0),
+            glyph_at('b', 78.0, 86.0),
+            glyph_at('ي', 62.0, 70.0),
+            glyph_at('ب', 62.0, 70.0),
+            glyph_at('ي', 100.0, 106.0),
+            glyph_at('ب', 100.0, 106.0),
+            glyph_at('ي', 100.0, 106.0),
+        ];
+        drop_cluster_duplicates(&mut raw);
+        dedupe_fake_bold(&mut raw);
+        let text: String = raw.glyphs.iter().map(|g| g.ch).collect();
+        // The copy on the "h" goes; the word's own letters all stay (the
+        // second "ي" in one box is not text drawn twice).
+        assert_eq!(text, "habيبي");
+        assert!(raw.glyphs.iter().all(|g| !raw.styles[g.style].bold));
+    }
+
+    #[test]
+    fn ligature_letters_are_not_fake_bold() {
+        // "offen" with an "ff" ligature: both f in the ligature's box.
+        let mut raw = RawPage { width: 200.0, height: 100.0, ..Default::default() };
+        raw.styles.push(TextStyle { size: 12.0, ..Default::default() });
+        raw.glyphs = vec![glyph_at('o', 10.0, 16.0), glyph_at('f', 16.0, 24.0), glyph_at('f', 16.0, 24.0), glyph_at('e', 24.0, 30.0), glyph_at('n', 30.0, 36.0)];
+        // Text drawn twice a little apart ("fake bold") is still one bold letter.
+        raw.glyphs.push(glyph_at('x', 40.0, 46.0));
+        raw.glyphs.push(glyph_at('x', 40.4, 46.4));
+        dedupe_fake_bold(&mut raw);
+        let text: String = raw.glyphs.iter().map(|g| g.ch).collect();
+        assert_eq!(text, "offenx");
+        assert!(raw.glyphs.iter().filter(|g| g.ch == 'f').all(|g| !raw.styles[g.style].bold));
+        assert!(raw.styles[raw.glyphs.last().unwrap().style].bold);
+    }
 
     #[test]
     fn garbage_detection() {

@@ -20,7 +20,7 @@ tables (`.xlsx`).
 
 | Area | Details |
 |---|---|
-| Characters | font family (PostScript names mapped to Word fonts), size, bold, italic, small caps, colour, underline, strike-through, highlight, super/subscripts with exact baseline shift, hyperlinks, ligatures expanded |
+| Characters | font family (PostScript names mapped to Word fonts), size, bold, italic, small caps, colour, underline, strike-through, highlight, super/subscripts with exact baseline shift, hyperlinks, ligatures expanded (each letter of a ligature such as "ff" kept, not taken for text drawn twice); glyphs the PDF's Unicode map leaves without text are left out instead of turning into stray letters, and text a map gives one glyph twice (WeasyPrint's Arabic) is read once |
 | Fonts | the PDF's own fonts are **embedded** into the DOCX when their licence allows: TrueType as it is (subset fonts get a rebuilt Unicode map), Type 1 and CFF (LaTeX, print) **rebuilt as TrueType** with the same outlines; otherwise each run gets **character spacing / scaling** so that it keeps its PDF width with the font Word substitutes (built-in metrics of Word's core fonts plus installed system fonts) |
 | Paragraphs | left/centre/right/justified alignment, left/right indents, first-line and hanging indents, exact line pitch, original vertical spacing, tab stops (including right tabs for page numbers), hyphenation joined in flowing text, intentional line breaks (addresses, titles) kept |
 | Styles | **paragraph styles** built from the document: Normal from the body text, Heading 1–6, Caption, Footnote Text, TOC 1–3 and recurring formats; runs only carry what differs from their style, so restyling the document in Word works |

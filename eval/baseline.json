@@ -137,23 +137,23 @@
   "notes": "pdfTeX, 4 pages",
   "ok": true,
   "error": "",
-  "seconds": 0.04,
-  "digest": "09ffc8b36bed83d0",
+  "seconds": 0.06,
+  "digest": "edf67c9c19d643c0",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.9596,
-  "text_f1": 0.9896,
-  "order": 0.9823,
+  "visual": 0.9543,
+  "text_f1": 1.0,
+  "order": 1.0,
   "pages": 1.0,
   "pages_orig": 4,
   "pages_conv": 4,
-  "lines": 0.1728,
+  "lines": 0.0432,
   "thumbs": [
    "latex-4-pages.flow.orig-1.png",
    "latex-4-pages.flow.orig-2.png",
    "latex-4-pages.flow.conv-1.png",
    "latex-4-pages.flow.conv-2.png"
   ],
-  "score": 0.9797
+  "score": 0.9817
  },
  {
   "name": "latex-4-pages",
@@ -162,11 +162,11 @@
   "ok": true,
   "error": "",
   "seconds": 0.04,
-  "digest": "6571087f678c3512",
+  "digest": "686a9adb7ddab8bd",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.9522,
-  "text_f1": 0.9842,
-  "order": 0.9823,
+  "visual": 0.9532,
+  "text_f1": 0.9971,
+  "order": 1.0,
   "pages": 1.0,
   "pages_orig": 4,
   "pages_conv": 4,
@@ -177,7 +177,7 @@
    "latex-4-pages.exact.conv-1.png",
    "latex-4-pages.exact.conv-2.png"
   ],
-  "score": 0.9746
+  "score": 0.9801
  },
  {
   "name": "latex-outline",
@@ -186,11 +186,11 @@
   "ok": true,
   "error": "",
   "seconds": 0.04,
-  "digest": "c871a5232e5a351a",
+  "digest": "a2d6b7d4d81383ef",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.9413,
-  "text_f1": 0.9914,
-  "order": 0.9816,
+  "visual": 0.9423,
+  "text_f1": 1.0,
+  "order": 0.9986,
   "pages": 1.0,
   "pages_orig": 4,
   "pages_conv": 4,
@@ -201,7 +201,7 @@
    "latex-outline.flow.conv-1.png",
    "latex-outline.flow.conv-2.png"
   ],
-  "score": 0.9731
+  "score": 0.9769
  },
  {
   "name": "latex-outline",
@@ -210,11 +210,11 @@
   "ok": true,
   "error": "",
   "seconds": 0.04,
-  "digest": "12be41ccba4af81e",
+  "digest": "4b40dfb739bed3a2",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.9261,
-  "text_f1": 0.9755,
-  "order": 0.9816,
+  "visual": 0.927,
+  "text_f1": 0.9851,
+  "order": 0.9986,
   "pages": 1.0,
   "pages_orig": 4,
   "pages_conv": 4,
@@ -225,7 +225,7 @@
    "latex-outline.exact.conv-1.png",
    "latex-outline.exact.conv-2.png"
   ],
-  "score": 0.9606
+  "score": 0.9648
  },
  {
   "name": "imagemagick-images",
@@ -325,12 +325,12 @@
   "notes": "LaTeX book (German, maths)",
   "ok": true,
   "error": "",
-  "seconds": 1.05,
-  "digest": "8a0909a03b59e28b",
+  "seconds": 0.79,
+  "digest": "870c6fc25958995a",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.7803,
-  "text_f1": 0.8902,
-  "order": 0.8133,
+  "visual": 0.7797,
+  "text_f1": 0.9049,
+  "order": 0.8364,
   "pages": 0.9231,
   "pages_orig": 12,
   "pages_conv": 13,
@@ -341,7 +341,7 @@
    "geotopo-book.flow.conv-01.png",
    "geotopo-book.flow.conv-02.png"
   ],
-  "score": 0.8528
+  "score": 0.8585
  },
  {
   "name": "geotopo-book",
@@ -349,12 +349,12 @@
   "notes": "LaTeX book (German, maths)",
   "ok": true,
   "error": "",
-  "seconds": 0.76,
-  "digest": "af6eb64bb015c428",
+  "seconds": 0.73,
+  "digest": "19735459eb18c063",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.9294,
-  "text_f1": 0.8902,
-  "order": 0.8133,
+  "visual": 0.924,
+  "text_f1": 0.9044,
+  "order": 0.8364,
   "pages": 1.0,
   "pages_orig": 12,
   "pages_conv": 12,
@@ -365,7 +365,7 @@
    "geotopo-book.exact.conv-01.png",
    "geotopo-book.exact.conv-02.png"
   ],
-  "score": 0.9278
+  "score": 0.9314
  },
  {
   "name": "latex-forms",
@@ -506,22 +506,22 @@
   "ok": true,
   "error": "",
   "seconds": 0.05,
-  "digest": "4f797d6c70f3173c",
+  "digest": "72b7a9f55431779f",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.9464,
-  "text_f1": 0.9914,
-  "order": 0.9816,
+  "visual": 0.9484,
+  "text_f1": 1.0,
+  "order": 0.9986,
   "pages": 1.0,
   "pages_orig": 4,
   "pages_conv": 4,
-  "lines": 0.5429,
+  "lines": 0.6571,
   "thumbs": [
    "outlines.flow.orig-1.png",
    "outlines.flow.orig-2.png",
    "outlines.flow.conv-1.png",
    "outlines.flow.conv-2.png"
   ],
-  "score": 0.9751
+  "score": 0.9794
  },
  {
   "name": "outlines",
@@ -530,11 +530,11 @@
   "ok": true,
   "error": "",
   "seconds": 0.04,
-  "digest": "0bb9c4c3afa5d16f",
+  "digest": "ffd6638e651e7b2e",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.9182,
-  "text_f1": 0.9914,
-  "order": 0.9816,
+  "visual": 0.9187,
+  "text_f1": 1.0,
+  "order": 0.9986,
   "pages": 1.0,
   "pages_orig": 4,
   "pages_conv": 4,
@@ -545,7 +545,7 @@
    "outlines.exact.conv-1.png",
    "outlines.exact.conv-2.png"
   ],
-  "score": 0.9638
+  "score": 0.9675
  },
  {
   "name": "arabic",
@@ -554,11 +554,11 @@
   "ok": true,
   "error": "",
   "seconds": 0.03,
-  "digest": "f93e4605cc02975e",
+  "digest": "5acba538690e8704",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.7068,
-  "text_f1": 0.0,
-  "order": 0.0,
+  "visual": 0.8298,
+  "text_f1": 0.3333,
+  "order": 0.8,
   "pages": 1.0,
   "pages_orig": 1,
   "pages_conv": 1,
@@ -567,7 +567,7 @@
    "arabic.flow.orig-1.png",
    "arabic.flow.conv-1.png"
   ],
-  "score": 0.4827
+  "score": 0.6652
  },
  {
   "name": "arabic",
@@ -576,11 +576,11 @@
   "ok": true,
   "error": "",
   "seconds": 0.03,
-  "digest": "68cedf08cd82ec45",
+  "digest": "dbad561bc7771dd7",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.6842,
-  "text_f1": 0.0,
-  "order": 0.0,
+  "visual": 0.7391,
+  "text_f1": 0.3333,
+  "order": 0.8,
   "pages": 1.0,
   "pages_orig": 1,
   "pages_conv": 1,
@@ -589,7 +589,7 @@
    "arabic.exact.orig-1.png",
    "arabic.exact.conv-1.png"
   ],
-  "score": 0.4737
+  "score": 0.629
  },
  {
   "name": "arabic-rotated",
@@ -598,11 +598,11 @@
   "ok": true,
   "error": "",
   "seconds": 0.03,
-  "digest": "918a3aec7f9bb5d8",
+  "digest": "bd4ffc14b0463720",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.1767,
-  "text_f1": 0.0,
-  "order": 0.0,
+  "visual": 0.2074,
+  "text_f1": 0.3333,
+  "order": 0.6,
   "pages": 1.0,
   "pages_orig": 4,
   "pages_conv": 4,
@@ -613,7 +613,7 @@
    "arabic-rotated.flow.conv-1.png",
    "arabic-rotated.flow.conv-2.png"
   ],
-  "score": 0.2707
+  "score": 0.4163
  },
  {
   "name": "arabic-rotated",
@@ -622,11 +622,11 @@
   "ok": true,
   "error": "",
   "seconds": 0.03,
-  "digest": "45ba63fba07afec0",
+  "digest": "ceae496aba1e7f12",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.1711,
-  "text_f1": 0.0,
-  "order": 0.0,
+  "visual": 0.1848,
+  "text_f1": 0.3333,
+  "order": 0.6,
   "pages": 1.0,
   "pages_orig": 4,
   "pages_conv": 4,
@@ -637,7 +637,7 @@
    "arabic-rotated.exact.conv-1.png",
    "arabic-rotated.exact.conv-2.png"
   ],
-  "score": 0.2684
+  "score": 0.4072
  },
  {
   "name": "libreoffice-link",
@@ -733,12 +733,12 @@
   "notes": "Ghostscript PDF/A",
   "ok": true,
   "error": "",
-  "seconds": 0.06,
-  "digest": "74693ecad2b598d4",
+  "seconds": 0.05,
+  "digest": "ea0e9a76b258f24e",
   "renderer": "LibreOffice 24.2.7.2",
   "visual": 0.9885,
-  "text_f1": 0.9941,
-  "order": 0.9941,
+  "text_f1": 1.0,
+  "order": 1.0,
   "pages": 1.0,
   "pages_orig": 1,
   "pages_conv": 1,
@@ -747,7 +747,7 @@
    "pdfa-ghostscript.flow.orig-1.png",
    "pdfa-ghostscript.flow.conv-1.png"
   ],
-  "score": 0.993
+  "score": 0.9954
  },
  {
   "name": "pdfa-ghostscript",
@@ -756,11 +756,11 @@
   "ok": true,
   "error": "",
   "seconds": 0.05,
-  "digest": "341bd45087cd3855",
+  "digest": "542f3e06953898e9",
   "renderer": "LibreOffice 24.2.7.2",
   "visual": 0.9834,
-  "text_f1": 0.9941,
-  "order": 0.9941,
+  "text_f1": 1.0,
+  "order": 1.0,
   "pages": 1.0,
   "pages_orig": 1,
   "pages_conv": 1,
@@ -769,7 +769,7 @@
    "pdfa-ghostscript.exact.orig-1.png",
    "pdfa-ghostscript.exact.conv-1.png"
   ],
-  "score": 0.991
+  "score": 0.9934
  },
  {
   "name": "qt-pdf",
@@ -866,11 +866,11 @@
   "ok": true,
   "error": "",
   "seconds": 0.04,
-  "digest": "567f86304390e881",
+  "digest": "e61fdcc5878165d6",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.782,
-  "text_f1": 0.9853,
-  "order": 0.8551,
+  "visual": 0.7834,
+  "text_f1": 0.9862,
+  "order": 0.8561,
   "pages": 1.0,
   "pages_orig": 3,
   "pages_conv": 3,
@@ -881,7 +881,7 @@
    "latex-multicolumn.flow.conv-1.png",
    "latex-multicolumn.flow.conv-2.png"
   ],
-  "score": 0.9069
+  "score": 0.9078
  },
  {
   "name": "latex-multicolumn",
@@ -889,12 +889,12 @@
   "notes": "LaTeX multicol",
   "ok": true,
   "error": "",
-  "seconds": 0.03,
-  "digest": "05ed18802aaa9cfb",
+  "seconds": 0.04,
+  "digest": "106c76825d100b1b",
   "renderer": "LibreOffice 24.2.7.2",
-  "visual": 0.8165,
-  "text_f1": 0.9321,
-  "order": 0.8551,
+  "visual": 0.8179,
+  "text_f1": 0.9331,
+  "order": 0.8561,
   "pages": 1.0,
   "pages_orig": 3,
   "pages_conv": 3,
@@ -905,7 +905,7 @@
    "latex-multicolumn.exact.conv-1.png",
    "latex-multicolumn.exact.conv-2.png"
   ],
-  "score": 0.8994
+  "score": 0.9004
  },
  {
   "name": "cropped-rotated-scaled",
