@@ -64,7 +64,7 @@ jobs:
           bash tools/fetch-pdfium.sh "$dist" win-x64
           if ($LASTEXITCODE -ne 0) { exit 1 }
           foreach ($lang in $env:TESSDATA_LANGS.Split(' ')) {
-            Invoke-WebRequest "$env:TESSDATA_URL/$lang.traineddata" -OutFile "$dist\tessdata\$lang.traineddata"
+            Invoke-WebRequest "$env:TESSDATA_URL/$lang.traineddata" -OutFile "$dist\tessdata\$lang.traineddata" -MaximumRetryCount 5 -RetryIntervalSec 5
           }
           Copy-Item packaging\windows\README.txt $dist
       - name: Sign the programs (when a certificate is configured)
@@ -184,7 +184,7 @@ jobs:
           cp packaging/icons/pdf2word.icns "$APP/Contents/Resources/"
           tools/fetch-pdfium.sh "$APP/Contents/Frameworks" ${{ matrix.pdfium }}
           for lang in $TESSDATA_LANGS; do
-            curl -fsSL -o "$APP/Contents/Resources/tessdata/$lang.traineddata" "$TESSDATA_URL/$lang.traineddata"
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$APP/Contents/Resources/tessdata/$lang.traineddata" "$TESSDATA_URL/$lang.traineddata"
           done
           "$QT_ROOT_DIR/bin/macdeployqt" "$APP" -qmldir=crates/gui/qml -executable="$APP/Contents/MacOS/pdf2word"
           # Homebrew libraries macdeployqt misses (@rpath between non-Qt libraries).
@@ -282,10 +282,10 @@ jobs:
           mkdir -p AppDir/usr/lib AppDir/usr/share/tessdata dist
           tools/fetch-pdfium.sh AppDir/usr/lib linux-x64
           for lang in $TESSDATA_LANGS; do
-            curl -fsSL -o "AppDir/usr/share/tessdata/$lang.traineddata" "$TESSDATA_URL/$lang.traineddata"
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "AppDir/usr/share/tessdata/$lang.traineddata" "$TESSDATA_URL/$lang.traineddata"
           done
           for t in linuxdeploy-x86_64.AppImage linuxdeploy-plugin-qt-x86_64.AppImage; do
-            curl -fsSL -o "$t" "https://github.com/linuxdeploy/${t%-x86_64.AppImage}/releases/download/continuous/$t"
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$t" "https://github.com/linuxdeploy/${t%-x86_64.AppImage}/releases/download/continuous/$t"
             chmod +x "$t"
           done
           export APPIMAGE_EXTRACT_AND_RUN=1 QMAKE="$QT_ROOT_DIR/bin/qmake" QML_SOURCES_PATHS="$PWD/crates/gui/qml"

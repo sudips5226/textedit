@@ -26,7 +26,7 @@ url="https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 echo "Downloading $url"
-curl -fsSL "$url" -o "$tmp/pdfium.tgz"
+curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "$url" -o "$tmp/pdfium.tgz"
 tar -xzf "$tmp/pdfium.tgz" -C "$tmp"
 mkdir -p "$DEST"
 case "$PLATFORM" in
