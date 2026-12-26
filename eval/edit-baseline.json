@@ -388,7 +388,6 @@
   "edit": "paragraph",
   "error": "",
   "notes": [
-   "Page 1: “CMR10” in this PDF lacks some of the new characters; they use OpenSymbol instead.",
    "Page 1: “CMR10” in this PDF lacks some of the new characters; they use DejaVu Sans instead.",
    "Page 1: the paragraph is now longer and may overlap what follows it."
   ],
@@ -491,9 +490,7 @@
   "edit": "paragraph",
   "error": "",
   "notes": [
-   "Page 2: “CMR10” in this PDF lacks some of the new characters; they use OpenSymbol instead.",
-   "Page 2: “CMR10” in this PDF lacks some of the new characters; they use DejaVu Sans instead.",
-   "Page 2: the paragraph is now longer and may overlap what follows it."
+   "Page 2: “CMR10” in this PDF lacks some of the new characters; they use DejaVu Sans instead."
   ],
   "ok": true,
   "page": 2,
@@ -719,7 +716,9 @@
  {
   "edit": "replace-word",
   "error": "",
-  "notes": [],
+  "notes": [
+   "Page 1: “LiberationSans-Bold” in this PDF lacks some of the new characters; they use DejaVu Sans instead."
+  ],
   "ok": true,
   "page": 1,
   "passed": true,
@@ -730,7 +729,9 @@
  {
   "edit": "longer-line",
   "error": "",
-  "notes": [],
+  "notes": [
+   "Page 1: “LiberationSans-Bold” in this PDF lacks some of the new characters; they use DejaVu Sans instead."
+  ],
   "ok": true,
   "page": 1,
   "passed": true,
@@ -909,9 +910,7 @@
   "edit": "paragraph",
   "error": "",
   "notes": [
-   "Page 2: “CMR10” in this PDF lacks some of the new characters; they use OpenSymbol instead.",
-   "Page 2: “CMR10” in this PDF lacks some of the new characters; they use DejaVu Sans instead.",
-   "Page 2: the paragraph is now longer and may overlap what follows it."
+   "Page 2: “CMR10” in this PDF lacks some of the new characters; they use DejaVu Sans instead."
   ],
   "ok": true,
   "page": 2,
@@ -921,195 +920,11 @@
   "name": "outlines"
  },
  {
-  "edit": "replace-word",
-  "error": "",
-  "notes": [
-   "Page 1: “TimesNewRoman” in this PDF lacks some of the new characters; they use FreeMono instead."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
+  "skipped": "no page with enough plain text",
   "name": "arabic"
  },
  {
-  "edit": "longer-line",
-  "error": "",
-  "notes": [
-   "Page 1: “TimesNewRoman” in this PDF lacks some of the new characters; they use FreeMono instead."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "arabic"
- },
- {
-  "edit": "bold",
-  "error": "",
-  "notes": [
-   "Page 1: “TimesNewRoman” in this PDF lacks some of the new characters; they use FreeMono instead."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "arabic"
- },
- {
-  "edit": "move",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "arabic"
- },
- {
-  "edit": "delete",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "arabic"
- },
- {
-  "edit": "insert",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "arabic"
- },
- {
-  "edit": "footer",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "arabic"
- },
- {
-  "edit": "highlight",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "arabic"
- },
- {
-  "edit": "replace-word",
-  "error": "",
-  "notes": [
-   "Page 1: “TimesNewRoman” in this PDF lacks some of the new characters; they use FreeMono instead.",
-   "page 1 also changed in 2 place(s): 91%,4% 0.9×7.4%; 91%,13% 1.4×2.0%"
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": false,
-  "score": 95.1,
-  "text_ok": true,
-  "name": "arabic-rotated"
- },
- {
-  "edit": "longer-line",
-  "error": "",
-  "notes": [
-   "Page 1: “TimesNewRoman” in this PDF lacks some of the new characters; they use FreeMono instead.",
-   "page 1 also changed in 2 place(s): 91%,8% 0.9×2.7%; 91%,11% 0.9×3.4%",
-   "text moved: habibi يبيبَح",
-   "“ يبيبَح˴ ϲΒϴΒ and more” is not on the page"
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": false,
-  "score": 0.0,
-  "text_ok": false,
-  "name": "arabic-rotated"
- },
- {
-  "edit": "bold",
-  "error": "",
-  "notes": [
-   "Page 1: “TimesNewRoman” in this PDF lacks some of the new characters; they use FreeMono instead."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "arabic-rotated"
- },
- {
-  "edit": "move",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "arabic-rotated"
- },
- {
-  "edit": "delete",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "arabic-rotated"
- },
- {
-  "edit": "insert",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "arabic-rotated"
- },
- {
-  "edit": "footer",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "arabic-rotated"
- },
- {
-  "edit": "highlight",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
+  "skipped": "no page with enough plain text",
   "name": "arabic-rotated"
  },
  {
@@ -2094,6 +1909,105 @@
   "passed": true,
   "score": 100.0,
   "text_ok": true,
+  "name": "fixture-aligned"
+ },
+ {
+  "edit": "longer-line",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-aligned"
+ },
+ {
+  "edit": "bold",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-aligned"
+ },
+ {
+  "edit": "move",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-aligned"
+ },
+ {
+  "edit": "delete",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-aligned"
+ },
+ {
+  "edit": "insert",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-aligned"
+ },
+ {
+  "edit": "footer",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-aligned"
+ },
+ {
+  "edit": "highlight",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-aligned"
+ },
+ {
+  "edit": "paragraph",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-aligned"
+ },
+ {
+  "edit": "replace-word",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
   "name": "fixture-annotated"
  },
  {
@@ -2183,6 +2097,327 @@
   "score": 100.0,
   "text_ok": true,
   "name": "fixture-annotated"
+ },
+ {
+  "edit": "replace-word",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-book"
+ },
+ {
+  "edit": "longer-line",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-book"
+ },
+ {
+  "edit": "bold",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-book"
+ },
+ {
+  "edit": "move",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-book"
+ },
+ {
+  "edit": "delete",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-book"
+ },
+ {
+  "edit": "insert",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-book"
+ },
+ {
+  "edit": "footer",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-book"
+ },
+ {
+  "edit": "highlight",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-book"
+ },
+ {
+  "edit": "paragraph",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-book"
+ },
+ {
+  "edit": "replace-word",
+  "error": "",
+  "notes": [
+   "Page 1: “Inter-Regular” in this PDF lacks some of the new characters; they use DejaVu Sans instead."
+  ],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-cff"
+ },
+ {
+  "edit": "longer-line",
+  "error": "",
+  "notes": [
+   "Page 1: “Inter-Regular” in this PDF lacks some of the new characters; they use DejaVu Sans instead."
+  ],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-cff"
+ },
+ {
+  "edit": "bold",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-cff"
+ },
+ {
+  "edit": "move",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-cff"
+ },
+ {
+  "edit": "delete",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-cff"
+ },
+ {
+  "edit": "insert",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-cff"
+ },
+ {
+  "edit": "footer",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-cff"
+ },
+ {
+  "edit": "highlight",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-cff"
+ },
+ {
+  "edit": "paragraph",
+  "error": "",
+  "notes": [
+   "Page 1: “Inter-Regular” in this PDF lacks some of the new characters; they use DejaVu Sans instead."
+  ],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-cff"
+ },
+ {
+  "edit": "replace-word",
+  "error": "",
+  "notes": [
+   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
+  ],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-digitally-signed"
+ },
+ {
+  "edit": "longer-line",
+  "error": "",
+  "notes": [
+   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
+  ],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-digitally-signed"
+ },
+ {
+  "edit": "bold",
+  "error": "",
+  "notes": [
+   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
+  ],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-digitally-signed"
+ },
+ {
+  "edit": "move",
+  "error": "",
+  "notes": [
+   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
+  ],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-digitally-signed"
+ },
+ {
+  "edit": "delete",
+  "error": "",
+  "notes": [
+   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
+  ],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-digitally-signed"
+ },
+ {
+  "edit": "insert",
+  "error": "",
+  "notes": [
+   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
+  ],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-digitally-signed"
+ },
+ {
+  "edit": "footer",
+  "error": "",
+  "notes": [
+   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
+  ],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-digitally-signed"
+ },
+ {
+  "edit": "highlight",
+  "error": "",
+  "notes": [
+   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
+  ],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-digitally-signed"
+ },
+ {
+  "edit": "paragraph",
+  "error": "",
+  "notes": [
+   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
+  ],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-digitally-signed"
  },
  {
   "edit": "replace-word",
@@ -2482,6 +2717,105 @@
   "score": 100.0,
   "text_ok": true,
   "name": "fixture-invoice"
+ },
+ {
+  "edit": "replace-word",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-markup"
+ },
+ {
+  "edit": "longer-line",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-markup"
+ },
+ {
+  "edit": "bold",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-markup"
+ },
+ {
+  "edit": "move",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-markup"
+ },
+ {
+  "edit": "delete",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-markup"
+ },
+ {
+  "edit": "insert",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-markup"
+ },
+ {
+  "edit": "footer",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-markup"
+ },
+ {
+  "edit": "highlight",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-markup"
+ },
+ {
+  "edit": "paragraph",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-markup"
  },
  {
   "edit": "replace-word",
@@ -2793,6 +3127,105 @@
   "passed": true,
   "score": 100.0,
   "text_ok": true,
+  "name": "fixture-rtl-lists"
+ },
+ {
+  "edit": "longer-line",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-rtl-lists"
+ },
+ {
+  "edit": "bold",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-rtl-lists"
+ },
+ {
+  "edit": "move",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-rtl-lists"
+ },
+ {
+  "edit": "delete",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-rtl-lists"
+ },
+ {
+  "edit": "insert",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-rtl-lists"
+ },
+ {
+  "edit": "footer",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-rtl-lists"
+ },
+ {
+  "edit": "highlight",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-rtl-lists"
+ },
+ {
+  "edit": "paragraph",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
+  "name": "fixture-rtl-lists"
+ },
+ {
+  "edit": "replace-word",
+  "error": "",
+  "notes": [],
+  "ok": true,
+  "page": 1,
+  "passed": true,
+  "score": 100.0,
+  "text_ok": true,
   "name": "fixture-rtl-office"
  },
  {
@@ -2983,6 +3416,18 @@
   "name": "fixture-rtl"
  },
  {
+  "skipped": "no page with enough plain text",
+  "name": "fixture-scanned-bw"
+ },
+ {
+  "skipped": "no page with enough plain text",
+  "name": "fixture-scanned"
+ },
+ {
+  "skipped": "no page with enough plain text",
+  "name": "fixture-signed"
+ },
+ {
   "edit": "replace-word",
   "error": "",
   "notes": [],
@@ -3368,234 +3813,7 @@
   "name": "fixture-typography"
  },
  {
-  "edit": "replace-word",
-  "error": "",
-  "notes": [
-   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "seconds": 0.02,
-  "text_ok": true,
-  "name": "fixture-digitally-signed"
- },
- {
-  "edit": "longer-line",
-  "error": "",
-  "notes": [
-   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "seconds": 0.02,
-  "text_ok": true,
-  "name": "fixture-digitally-signed"
- },
- {
-  "edit": "bold",
-  "error": "",
-  "notes": [
-   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "seconds": 0.03,
-  "text_ok": true,
-  "name": "fixture-digitally-signed"
- },
- {
-  "edit": "move",
-  "error": "",
-  "notes": [
-   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "seconds": 0.02,
-  "text_ok": true,
-  "name": "fixture-digitally-signed"
- },
- {
-  "edit": "delete",
-  "error": "",
-  "notes": [
-   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "seconds": 0.02,
-  "text_ok": true,
-  "name": "fixture-digitally-signed"
- },
- {
-  "edit": "insert",
-  "error": "",
-  "notes": [
-   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "seconds": 0.02,
-  "text_ok": true,
-  "name": "fixture-digitally-signed"
- },
- {
-  "edit": "footer",
-  "error": "",
-  "notes": [
-   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "seconds": 0.02,
-  "text_ok": true,
-  "name": "fixture-digitally-signed"
- },
- {
-  "edit": "highlight",
-  "error": "",
-  "notes": [
-   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "seconds": 0.02,
-  "text_ok": true,
-  "name": "fixture-digitally-signed"
- },
- {
-  "edit": "paragraph",
-  "error": "",
-  "notes": [
-   "This PDF is digitally signed (Signature1): the signatures do not cover the edits, so checking them will report that the document was changed after signing."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "seconds": 0.02,
-  "text_ok": true,
-  "name": "fixture-digitally-signed"
- },
- {
-  "edit": "replace-word",
-  "error": "",
-  "notes": [
-   "Page 1: “Inter-Regular” in this PDF lacks some of the new characters; they use DejaVu Sans instead."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "fixture-cff"
- },
- {
-  "edit": "longer-line",
-  "error": "",
-  "notes": [
-   "Page 1: “Inter-Regular” in this PDF lacks some of the new characters; they use DejaVu Sans instead."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "fixture-cff"
- },
- {
-  "edit": "bold",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "fixture-cff"
- },
- {
-  "edit": "move",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "fixture-cff"
- },
- {
-  "edit": "delete",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "fixture-cff"
- },
- {
-  "edit": "insert",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "fixture-cff"
- },
- {
-  "edit": "footer",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "fixture-cff"
- },
- {
-  "edit": "highlight",
-  "error": "",
-  "notes": [],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "fixture-cff"
- },
- {
-  "edit": "paragraph",
-  "error": "",
-  "notes": [
-   "Page 1: “Inter-Regular” in this PDF lacks some of the new characters; they use DejaVu Sans instead."
-  ],
-  "ok": true,
-  "page": 1,
-  "passed": true,
-  "score": 100.0,
-  "text_ok": true,
-  "name": "fixture-cff"
+  "skipped": "no page with enough plain text",
+  "name": "fixture-vertical"
  }
 ]

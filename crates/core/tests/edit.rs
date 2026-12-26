@@ -3442,3 +3442,96 @@ fn pdfs_are_shrunk_and_look_the_same() {
     let signed = shrink_pdf(&fixture("digitally-signed.pdf"), None, &tmp("signed-small.pdf"), &ShrinkOptions::LOSSLESS, None).unwrap();
     assert!(signed.notes.iter().any(|n| n.contains("signature")), "{:?}", signed.notes);
 }
+
+/// "habibi حَبيبي" as WeasyPrint writes it (DejaVu Sans, one composite font
+/// per script): the Arabic word's glyphs drawn in display order, the first
+/// of its letters given the whole word and the others no text at all, and
+/// the "h" of habibi given the Arabic word as well. `None` without the font.
+fn shaped_cluster_pdf(name: &str) -> Option<PathBuf> {
+    let data = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf").ok()?;
+    let face = ttf_parser::Face::parse(&data, 0).ok()?;
+    let gid = |c: char| face.glyph_index(c).map(|g| g.0);
+    let upem = face.units_per_em() as f64;
+    let mut doc = Document::with_version("1.7");
+    let pages_id = doc.new_object_id();
+    let file_id = doc.add_object(Stream::new(dictionary! { "Length1" => data.len() as i64 }, data.clone()));
+    let fd_id = doc.add_object(dictionary! {
+        "Type" => "FontDescriptor", "FontName" => "DejaVuSans", "Flags" => 32, "FontBBox" => vec![(-1021).into(), (-463).into(), 1793.into(), 1232.into()],
+        "ItalicAngle" => 0, "Ascent" => 928, "Descent" => -236, "CapHeight" => 729, "StemV" => 80, "FontFile2" => file_id,
+    });
+    let word = "حَبيبي";
+    let letters: Vec<char> = "habi".chars().chain(word.chars()).collect();
+    let mut widths: Vec<Object> = Vec::new();
+    for c in &letters {
+        let g = gid(*c)?;
+        let w = face.glyph_hor_advance(ttf_parser::GlyphId(g)).unwrap_or(0) as f64 * 1000.0 / upem;
+        widths.push(Object::Integer(g as i64));
+        widths.push(Object::Array(vec![Object::Integer(w.round() as i64)]));
+    }
+    let font = |doc: &mut Document, map: String| {
+        let cid = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => "DejaVuSans", "CIDToGIDMap" => "Identity", "W" => widths.clone(),
+            "CIDSystemInfo" => dictionary! { "Registry" => Object::string_literal("Adobe"), "Ordering" => Object::string_literal("Identity"), "Supplement" => 0 },
+            "FontDescriptor" => fd_id,
+        });
+        let cmap = format!(
+            "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /U def 1 begincodespacerange <0000> <FFFF> endcodespacerange\n{} beginbfchar\n{}endbfchar endcmap CMapName currentdict /CMap defineresource pop end end",
+            map.lines().count(),
+            map
+        );
+        let tu = doc.add_object(Stream::new(dictionary! {}, cmap.into_bytes()));
+        doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "DejaVuSans", "Encoding" => "Identity-H", "DescendantFonts" => vec![cid.into()], "ToUnicode" => tu })
+    };
+    let hex = |s: &str| s.chars().map(|c| format!("{:04X}", c as u32)).collect::<String>();
+    // The Latin font: "h" carries the Arabic word too.
+    let mut latin = format!("<{:04X}> <{}>\n", gid('h')?, hex(&format!("{word} h")));
+    for c in ['a', 'b', 'i'] {
+        latin.push_str(&format!("<{:04X}> <{}>\n", gid(c)?, hex(&c.to_string())));
+    }
+    // The Arabic font: the word's first letter carries it whole (with the
+    // space after it), the other letters nothing.
+    let mut arabic = format!("<{:04X}> <{}>\n", gid('ح')?, hex(&format!("{word} ")));
+    for c in ['\u{64e}', 'ب', 'ي'] {
+        arabic.push_str(&format!("<{:04X}> <>\n", gid(c)?));
+    }
+    let fl = font(&mut doc, latin);
+    let fa = font(&mut doc, arabic);
+    let codes = |s: &str| s.chars().map(|c| format!("{:04X}", gid(c).unwrap_or(0))).collect::<String>();
+    // Display order, left to right: the word's last letter first.
+    let shown: String = word.chars().rev().collect();
+    let content = format!("BT /FL 12 Tf 72 700 Td <{}> Tj ET BT /FA 12 Tf 115 700 Td <{}> Tj ET", codes("habibi"), codes(&shown));
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
+        "Resources" => dictionary! { "Font" => dictionary! { "FL" => fl, "FA" => fa } },
+        "MediaBox" => vec![0.into(), 0.into(), 300.into(), 792.into()],
+    });
+    doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1 }));
+    let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog_id);
+    let path = tmp(name);
+    doc.save(&path).ok()?;
+    Some(path)
+}
+
+#[test]
+fn shaped_clusters_read_once_and_without_made_up_letters() {
+    if !pdfium_available() {
+        return;
+    }
+    let Some(input) = shaped_cluster_pdf("shaped-cluster.pdf") else { return };
+    let word = "حَبيبي";
+    let stray = |s: &str| s.chars().any(|c| !(c.is_whitespace() || c.is_ascii_alphabetic() || ('\u{600}'..='\u{6ff}').contains(&c)));
+    // Editing: "habibi", then the word in reading order, and nothing else.
+    let text = page_text(&input, None, 0, None).unwrap();
+    let all: Vec<String> = text.items.iter().map(|i| i.text.clone()).collect();
+    let joined = all.join(" ");
+    assert_eq!(joined.split_whitespace().collect::<Vec<_>>(), vec!["habibi", word], "{all:?}");
+    assert!(!stray(&joined), "{all:?}");
+    // Converting: the word once, in reading order.
+    let md = tmp("shaped-cluster.md");
+    pdf2word_core::convert(&input, &md, &pdf2word_core::ConvertOptions { ocr_mode: pdf2word_core::OcrMode::Never, ..Default::default() }, None, &mut |_| {}).unwrap();
+    let md = std::fs::read_to_string(&md).unwrap();
+    assert_eq!(md.matches(word).count(), 1, "{md:?}");
+    assert!(md.contains("habibi") && !stray(&md.replace(['#', '*', '_', '\n'], " ")), "{md:?}");
+}

@@ -421,7 +421,12 @@ start and end of the line are kept as they were too.
   **subset** of the glyphs used, so a correction adds kilobytes, not the whole
   font. TrueType and CFF/OpenType fonts are used.
 * **Right-to-left text** is written in display order (Unicode bidi), keeps its
-  right edge, and mixes with left-to-right words.
+  right edge, and mixes with left-to-right words. It is read as the
+  conversion reads it: glyphs a font's Unicode map gives no text add no
+  stray letters, a shaped word that the map gives its first glyph comes
+  back in reading order, and a copy of it on another glyph (WeasyPrint's
+  Arabic) is read once. The maps are read from the file once while it is
+  unchanged, without the font programs.
 * **Restyling** uses the installed bold/italic face of the family when there
   is one, else a synthetic bold (stroked outline) or slant. **Moving** text
   keeps its exact glyphs and spacing.

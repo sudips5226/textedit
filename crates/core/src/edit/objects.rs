@@ -196,17 +196,125 @@ impl<'a> CharsByObject<'a> {
     }
 }
 
-pub(crate) fn page_objects(page: &PdfPage) -> anyhow::Result<PageObjects> {
+/// The fonts' ToUnicode quirks of a file, by font name (see
+/// [`crate::embed::MapQuirks`]).
+pub(crate) type Quirks = crate::HashMap<String, crate::embed::MapQuirks>;
+
+/// `quirks`: of the file's fonts, to read the text PDFium gets wrong.
+pub(crate) fn page_objects(page: &PdfPage, quirks: &Quirks) -> anyhow::Result<PageObjects> {
     let tp = page.text()?;
     let mut out = PageObjects { objs: Vec::new(), containers: Vec::new(), obstacles: Vec::new(), glyph_paths: Vec::new(), images: Vec::new(), shapes: Vec::new() };
     let mut forms = Vec::new();
     let mut images = Vec::new();
     let mut chars = CharsByObject::new(page, &tp);
     for (index, object) in page.objects().iter().enumerate() {
-        visit(&tp, &mut chars, &object, vec![index], IDENTITY, 0, &mut out, &mut forms, &mut images);
+        visit(&tp, &mut chars, &object, vec![index], IDENTITY, 0, quirks, &mut out, &mut forms, &mut images);
     }
     out.containers.push(ContainerInfo { path: Vec::new(), to_page: IDENTITY, forms, images });
+    if !quirks.is_empty() {
+        drop_cluster_copies(&mut out.objs);
+    }
     Ok(out)
+}
+
+fn rtl_letter(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+/// The runs of characters that share one glyph's box (`start..end`): the
+/// text a font's map gives one glyph.
+fn same_box_groups(boxes: &[[f64; 4]]) -> Vec<(usize, usize)> {
+    let same = |a: &[f64; 4], b: &[f64; 4]| a != &[0.0; 4] && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < boxes.len() {
+        let mut j = i + 1;
+        while j < boxes.len() && same(&boxes[i], &boxes[j]) {
+            j += 1;
+        }
+        if j - i > 1 {
+            out.push((i, j));
+        }
+        i = j;
+    }
+    out
+}
+
+/// The text a font's map gives one glyph, when PDFium turned it round
+/// with the right-to-left run it stands in (a shaped cluster: WeasyPrint
+/// gives a word's whole text to its first glyph), back in reading order.
+fn fix_clusters(seq: &mut [(char, bool)], boxes: &[[f64; 4]], clusters: &crate::HashSet<String>) {
+    for (a, b) in same_box_groups(&boxes[..seq.len().min(boxes.len())]) {
+        let back: String = seq[a..b].iter().rev().map(|(c, _)| *c).collect();
+        if clusters.contains(&back) {
+            seq[a..b].reverse();
+        }
+    }
+}
+
+/// Letters of another script that a font's map puts on one glyph besides
+/// the glyph's own, when they stand on the page in another text object as
+/// well: WeasyPrint maps the "h" of "habibi" to "حَبيبي h", and the Arabic
+/// word's own glyphs carry it again.
+fn drop_cluster_copies(objs: &mut [PObj]) {
+    let texts: Vec<String> = objs.iter().map(|o| o.text()).collect();
+    let letter = |c: char| c.is_alphanumeric() || rtl_letter(c);
+    for k in 0..objs.len() {
+        let seq = &objs[k].seq;
+        let n = seq.len().min(objs[k].boxes.len());
+        // The characters of one glyph share its box; PDFium may part them
+        // when it puts a mixed run in reading order.
+        let mut groups: crate::HashMap<[i64; 4], Vec<usize>> = crate::HashMap::default();
+        for i in 0..n {
+            let b = objs[k].boxes[i];
+            if b != [0.0; 4] {
+                groups.entry(b.map(|v| (v * 100.0).round() as i64)).or_default().push(i);
+            }
+        }
+        let mut drop = vec![false; seq.len()];
+        let mut keys: Vec<_> = groups.keys().copied().collect();
+        keys.sort();
+        for key in keys {
+            let group = &groups[&key];
+            if group.len() < 2 || !group.iter().any(|&i| rtl_letter(seq[i].0)) || !group.iter().any(|&i| letter(seq[i].0) && !rtl_letter(seq[i].0)) {
+                continue;
+            }
+            // The glyph's own script is that of the object's other letters.
+            let others: Vec<char> = (0..n).filter(|i| !group.contains(i) && letter(seq[*i].0)).map(|i| seq[i].0).collect();
+            if others.is_empty() {
+                continue;
+            }
+            let own_rtl = others.iter().filter(|c| rtl_letter(**c)).count() * 2 > others.len();
+            let extra: Vec<usize> = group.iter().copied().filter(|&i| if own_rtl { letter(seq[i].0) && !rtl_letter(seq[i].0) } else { rtl_letter(seq[i].0) }).collect();
+            let text: String = extra.iter().map(|&i| seq[i].0).collect();
+            let reversed: String = text.chars().rev().collect();
+            if !texts.iter().enumerate().any(|(j, t)| j != k && (t.contains(&text) || t.contains(&reversed))) {
+                continue;
+            }
+            for &i in &extra {
+                drop[i] = true;
+            }
+            // The space that parted the copy from the glyph's own letter.
+            for &i in group {
+                if seq[i].0.is_whitespace() {
+                    drop[i] = true;
+                }
+            }
+        }
+        if drop.contains(&true) {
+            let o = &mut objs[k];
+            let mut i = 0;
+            o.seq.retain(|_| {
+                i += 1;
+                !drop[i - 1]
+            });
+            let mut i = 0;
+            o.boxes.retain(|_| {
+                i += 1;
+                drop.get(i - 1).is_none_or(|d| !d)
+            });
+        }
+    }
 }
 
 fn rect_of(object: &PdfPageObject) -> Option<[f64; 4]> {
@@ -258,10 +366,13 @@ pub(crate) fn transform_rect(m: &Mat, r: [f64; 4]) -> [f64; 4] {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn visit<'a>(tp: &'a PdfPageText<'a>, by_object: &mut CharsByObject<'a>, object: &PdfPageObject, path: ObjPath, to_page: Mat, depth: usize, out: &mut PageObjects, forms: &mut Vec<usize>, images: &mut Vec<usize>) {
+fn visit<'a>(tp: &'a PdfPageText<'a>, by_object: &mut CharsByObject<'a>, object: &PdfPageObject, path: ObjPath, to_page: Mat, depth: usize, quirks: &Quirks, out: &mut PageObjects, forms: &mut Vec<usize>, images: &mut Vec<usize>) {
     match object {
         PdfPageObject::Text(t) => {
             let Ok(m) = t.matrix() else { return };
+            let font = t.font();
+            let name = font.name();
+            let quirk = quirks.get(&name);
             let mut seq = Vec::new();
             let mut boxes = Vec::new();
             {
@@ -269,6 +380,11 @@ fn visit<'a>(tp: &'a PdfPageText<'a>, by_object: &mut CharsByObject<'a>, object:
                     let generated = ch.is_generated().unwrap_or(false);
                     let c = ch.unicode_char().unwrap_or('\u{FFFD}');
                     if generated && (c == '\r' || c == '\n') {
+                        continue;
+                    }
+                    // A glyph the font's map gives no text: PDFium made up
+                    // a character from its code.
+                    if !generated && quirk.is_some_and(|q| q.textless.contains(&(c as u32))) {
                         continue;
                     }
                     // PDFium reports TeX's hyphenation hyphen as U+0002;
@@ -286,9 +402,10 @@ fn visit<'a>(tp: &'a PdfPageText<'a>, by_object: &mut CharsByObject<'a>, object:
                 }
             }
             fix_lam_alef(&mut seq, &boxes);
+            if let Some(q) = quirk {
+                fix_clusters(&mut seq, &boxes, &q.clusters);
+            }
             let vertical = stacked(&seq, &boxes, &mul(&[m.a() as f64, m.b() as f64, m.c() as f64, m.d() as f64, 0.0, 0.0], &to_page));
-            let font = t.font();
-            let name = font.name();
             let info = crate::fonts::analyse_font_name(&name);
             let bounds = rect_of(object).unwrap_or([m.e() as f64, m.f() as f64, m.e() as f64, m.f() as f64]);
             let color = object.fill_color().map(|c| [c.red(), c.green(), c.blue()]).unwrap_or([0, 0, 0]);
@@ -331,7 +448,7 @@ fn visit<'a>(tp: &'a PdfPageText<'a>, by_object: &mut CharsByObject<'a>, object:
             for (k, child) in f.iter().enumerate() {
                 let mut p = path.clone();
                 p.push(k);
-                visit(tp, by_object, &child, p, inner_to_page, depth + 1, out, &mut inner_forms, &mut inner_images);
+                visit(tp, by_object, &child, p, inner_to_page, depth + 1, quirks, out, &mut inner_forms, &mut inner_images);
             }
             out.containers.push(ContainerInfo { path, to_page: inner_to_page, forms: inner_forms, images: inner_images });
         }

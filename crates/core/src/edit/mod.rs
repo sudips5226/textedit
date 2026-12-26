@@ -693,7 +693,7 @@ pub fn page_text(input: &Path, password: Option<&str>, page: usize, pdfium_path:
     let pdfium = crate::load_pdfium(pdfium_path)?;
     let document = pdfium.load_pdf_from_file(input, password).map_err(|e| anyhow!("could not open {}: {e}", input.display()))?;
     let p = document.pages().get(page as PdfPageIndex)?;
-    let mut a = analyse(&p)?;
+    let mut a = analyse(&p, &file_quirks(input, password))?;
     if document.catalog().is_tagged() {
         // Paragraphs as the document's logical structure has them.
         if let Ok(blocks) = tag_blocks(input, password, &document, page, &a) {
@@ -723,7 +723,7 @@ pub fn outlined_text(input: &Path, password: Option<&str>, page: usize, language
     let pdfium = crate::load_pdfium(pdfium_path)?;
     let document = pdfium.load_pdf_from_file(input, password).map_err(|e| anyhow!("could not open {}: {e}", input.display()))?;
     let p = document.pages().get(page as PdfPageIndex)?;
-    let a = analyse(&p)?;
+    let a = analyse(&p, &file_quirks(input, password))?;
     let shapes = a.outline_shapes();
     if shapes.is_empty() {
         return Ok(Vec::new());
@@ -822,7 +822,7 @@ pub fn apply_edits(input: &Path, password: Option<&str>, edits: &[TextEdit], out
     let mut edits = edits.to_vec();
     let fitted: BTreeSet<usize> = edits.iter().filter(|e| matches!(e, TextEdit::Replace { fit: true, .. } | TextEdit::Restyle { fit: true, .. } | TextEdit::StyledRun { fit: true, .. })).map(TextEdit::page).collect();
     for page in fitted {
-        let Ok((objs, _, _)) = object_boxes(input, password, page, pdfium_path) else { continue };
+        let Ok((objs, _, _)) = object_boxes(input, password, page, &file_quirks(input, password), pdfium_path) else { continue };
         if !objs.iter().any(|o| is_leader(&o.text)) {
             continue;
         }
@@ -901,11 +901,13 @@ struct ObjBox {
     color: [u8; 3],
 }
 
-fn object_boxes(input: &Path, password: Option<&str>, page: usize, pdfium_path: Option<&Path>) -> anyhow::Result<(Vec<ObjBox>, f64, f64)> {
+/// `quirks`: of the file's fonts (see [`file_quirks`]); none are needed to
+/// find dot leaders.
+fn object_boxes(input: &Path, password: Option<&str>, page: usize, quirks: &objects::Quirks, pdfium_path: Option<&Path>) -> anyhow::Result<(Vec<ObjBox>, f64, f64)> {
     let pdfium = crate::load_pdfium(pdfium_path)?;
     let doc = pdfium.load_pdf_from_file(input, password).map_err(|e| anyhow!("could not open {}: {e}", input.display()))?;
     let p = doc.pages().get(page as i32).map_err(|e| anyhow!("page {}: {e}", page + 1))?;
-    let a = analyse(&p)?;
+    let a = analyse(&p, quirks)?;
     let out = a
         .po
         .objs
@@ -938,12 +940,15 @@ fn leader_fixes(before: &Path, after: &Path, password: Option<&str>, page: usize
             .map(|p| p.r)
             .reduce(f64::max)
     };
-    let (objs, dw, dh) = object_boxes(after, password, page, pdfium_path)?;
+    // The file just written is new each time: its fonts' quirks are not
+    // read (leaders are dots).
+    let none = objects::Quirks::default();
+    let (objs, dw, dh) = object_boxes(after, password, page, &none, pdfium_path)?;
     let hit: Vec<(&ObjBox, f64)> = objs.iter().filter(|l| is_leader(&l.text)).filter_map(|l| into(&objs, l).map(|e| (l, e))).collect();
     if hit.is_empty() {
         return Ok(Vec::new());
     }
-    let (old, _, _) = object_boxes(before, password, page, pdfium_path)?;
+    let (old, _, _) = object_boxes(before, password, page, &none, pdfium_path)?;
     let mut out = Vec::new();
     for (l, edge) in hit {
         if old.iter().any(|o| o.text == l.text && (o.l - l.l).abs() < 1.0 && (o.base - l.base).abs() < 1.0 && into(&old, o).is_some()) {
@@ -988,7 +993,7 @@ fn apply_edits_once(input: &Path, password: Option<&str>, edits: &[TextEdit], ou
     pages.dedup();
     let (doc, base) = open_lopdf(input, &bytes, password, &pages, true)?;
     let status = conform::status_of(&doc);
-    let mut s = Session::new(&pdoc, doc)?;
+    let mut s = Session::new(&pdoc, doc, file_quirks(input, password))?;
     s.base = base;
     s.pdfa1 = status.pdfa.as_deref().is_some_and(|p| p.starts_with("PDF/A-1"));
     // Stories become text in each of their boxes.
@@ -1068,10 +1073,10 @@ pub fn check_glyphs(input: &Path, password: Option<&str>, page: usize, objects: 
     let pdoc = pdfium.load_pdf_from_file(input, password).map_err(|e| anyhow!("could not open {}: {e}", input.display()))?;
     let (doc, base) = open_lopdf(input, &bytes, password, &[page], false)?;
     drop(bytes);
-    let mut s = Session::new(&pdoc, doc)?;
+    let mut s = Session::new(&pdoc, doc, file_quirks(input, password))?;
     s.base = base;
     let ppage = s.pdoc.pages().get(page as PdfPageIndex)?;
-    let a = analyse(&ppage)?;
+    let a = analyse(&ppage, &s.quirks.clone())?;
     s.learn_page(page);
     let mut plan = PagePlan { page, page_id: s.page_ids[page], containers: Vec::new() };
     let (c, shows) = s.shows_of(&mut plan, &a, objects)?;
@@ -1161,7 +1166,7 @@ pub fn find_text_progress(
         if !p.text().map(|t| finder.may_match(&t.all())).unwrap_or(true) {
             continue;
         }
-        let a = analyse(&p)?;
+        let a = analyse(&p, &file_quirks(input, password))?;
         for (pi, para) in a.paras.iter().enumerate() {
             let styles = (!style.is_empty()).then(|| search::char_styles(&a, &para.src, style));
             let found: Vec<(usize, usize, Vec<String>)> = match (&finder, &styles) {
@@ -1238,7 +1243,7 @@ pub fn match_edits(input: &Path, password: Option<&str>, matches: &[Match], repl
     }
     for (page, ms) in pages {
         let p = document.pages().get(page as PdfPageIndex)?;
-        let a = analyse(&p)?;
+        let a = analyse(&p, &file_quirks(input, password))?;
         // Matches in the OCR layer of a scan: the words are rewritten in the
         // picture (changing the invisible text alone would show nothing).
         if a.page_text().scanned {
@@ -1335,7 +1340,7 @@ pub fn redact_matches(input: &Path, password: Option<&str>, matches: &[Match], f
     }
     for (page, ms) in pages {
         let p = document.pages().get(page as PdfPageIndex)?;
-        let a = analyse(&p)?;
+        let a = analyse(&p, &file_quirks(input, password))?;
         let (pw, ph) = (a.tf.width() as f64, a.tf.height() as f64);
         for m in ms {
             let Some(para) = a.paras.get(m.paragraph) else { continue };
@@ -1573,8 +1578,29 @@ struct Analysis {
     tf: PageTransform,
 }
 
-fn analyse(page: &PdfPage) -> anyhow::Result<Analysis> {
-    let po = page_objects(page)?;
+/// The fonts' ToUnicode quirks of a file (see [`crate::embed::MapQuirks`]),
+/// read once while the file stays the same.
+fn file_quirks(input: &Path, password: Option<&str>) -> std::sync::Arc<objects::Quirks> {
+    type Key = (std::path::PathBuf, u64, Option<std::time::SystemTime>, bool);
+    static CACHE: std::sync::Mutex<Vec<(Key, std::sync::Arc<objects::Quirks>)>> = std::sync::Mutex::new(Vec::new());
+    let meta = std::fs::metadata(input).ok();
+    let key: Key = (input.to_path_buf(), meta.as_ref().map_or(0, |m| m.len()), meta.and_then(|m| m.modified().ok()), password.is_some());
+    if let Some((_, q)) = CACHE.lock().ok().and_then(|c| c.iter().find(|(k, _)| *k == key).cloned()) {
+        return q;
+    }
+    let q = std::sync::Arc::new(crate::embed::unicode_quirks(input, password).into_iter().collect::<objects::Quirks>());
+    if let Ok(mut c) = CACHE.lock() {
+        c.retain(|(k, _)| k.0 != key.0);
+        if c.len() >= 4 {
+            c.remove(0);
+        }
+        c.push((key, q.clone()));
+    }
+    q
+}
+
+fn analyse(page: &PdfPage, quirks: &objects::Quirks) -> anyhow::Result<Analysis> {
+    let po = page_objects(page, quirks)?;
     let tf = PageTransform::new(page);
     let runs = group_runs(&po.objs);
     let texts: Vec<String> = runs.iter().map(|g| run_text(&po.objs, g)).collect();
@@ -1591,7 +1617,7 @@ fn tag_blocks(input: &Path, password: Option<&str>, pdoc: &PdfDocument, page: us
     let bytes = std::fs::read(input).with_context(|| format!("could not read {}", input.display()))?;
     let (doc, base) = open_lopdf(input, &bytes, password, &[page], false)?;
     drop(bytes);
-    let mut s = Session::new(pdoc, doc)?;
+    let mut s = Session::new(pdoc, doc, file_quirks(input, password))?;
     s.base = base;
     let mut plan = PagePlan { page, page_id: s.page_ids[page], containers: Vec::new() };
     let c = s.container(&mut plan, &a.po, &[])?;
@@ -1949,6 +1975,8 @@ struct Session<'a, 'b> {
     base: Base,
     /// The fonts of pages `learn_for` looked at (so they are read once).
     page_fonts: HashMap<usize, HashSet<fonts::FontKey>>,
+    /// The fonts' ToUnicode quirks, to read the text PDFium gets wrong.
+    quirks: std::sync::Arc<objects::Quirks>,
 }
 
 /// The objects of the file being edited as they were before the edit.
@@ -2138,12 +2166,12 @@ impl<'a, 'b> Session<'a, 'b> {
         p
     }
 
-    fn new(pdoc: &'a PdfDocument<'b>, doc: lopdf::Document) -> anyhow::Result<Self> {
+    fn new(pdoc: &'a PdfDocument<'b>, doc: lopdf::Document, quirks: std::sync::Arc<objects::Quirks>) -> anyhow::Result<Self> {
         let page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
         if page_ids.len() != pdoc.pages().len() as usize {
             bail!("this PDF cannot be edited (its page tree is damaged)");
         }
-        Ok(Session { pdoc, doc, page_ids, ctx: Ctx::new(), plans: Vec::new(), learning: false, carry: None, pdfa1: false, pending_aps: Vec::new(), erase: Vec::new(), base: Base::None, page_fonts: HashMap::new() })
+        Ok(Session { pdoc, doc, page_ids, ctx: Ctx::new(), plans: Vec::new(), learning: false, carry: None, pdfa1: false, pending_aps: Vec::new(), erase: Vec::new(), base: Base::None, page_fonts: HashMap::new(), quirks })
     }
 
     /// Reads page `page` (and what it uses) if it has not been read yet.
@@ -2242,7 +2270,7 @@ impl<'a, 'b> Session<'a, 'b> {
             return;
         }
         let Ok(p) = self.pdoc.pages().get(page as PdfPageIndex) else { return };
-        let Ok(po) = page_objects(&p) else { return };
+        let Ok(po) = page_objects(&p, &self.quirks.clone()) else { return };
         let mut plan = PagePlan { page, page_id: self.page_ids[page], containers: Vec::new() };
         let paths: Vec<ObjPath> = po.containers.iter().map(|c| c.path.clone()).collect();
         self.learning = true;
@@ -2297,7 +2325,7 @@ impl<'a, 'b> Session<'a, 'b> {
     fn edit_page(&mut self, page: usize, edits: &[&TextEdit]) -> anyhow::Result<()> {
         self.ensure(page);
         let ppage = self.pdoc.pages().get(page as PdfPageIndex)?;
-        let a = analyse(&ppage)?;
+        let a = analyse(&ppage, &self.quirks.clone())?;
         self.learn_page(page);
         let mut plan = PagePlan { page, page_id: self.page_ids[page], containers: Vec::new() };
         let mut touched: HashSet<ObjPath> = HashSet::new();

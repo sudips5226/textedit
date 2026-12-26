@@ -247,7 +247,7 @@ type PageContent = (ContentMap, usize);
 
 fn page_content(s: &mut Session, page: usize) -> anyhow::Result<PageContent> {
     let ppage = s.pdoc.pages().get(page as PdfPageIndex)?;
-    let a = analyse(&ppage)?;
+    let a = analyse(&ppage, &s.quirks.clone())?;
     let mut plan = PagePlan { page, page_id: s.page_ids[page], containers: Vec::new() };
     let c = s.container(&mut plan, &a.po, &[])?;
     let top = a.po.containers.iter().find(|ci| ci.path.is_empty());
@@ -361,7 +361,7 @@ pub fn accessibility(input: &Path, password: Option<&str>, pdfium_path: Option<&
     let nodes = walk_tree(&doc);
     let role_map = tags::struct_root_id(&doc).and_then(|r| doc.get_dictionary(r).ok()).and_then(|r| r.get(b"RoleMap").ok()).map(|o| deref(&doc, o)).and_then(|o| o.as_dict().ok());
 
-    let mut s = Session::new(&pdoc, doc.clone())?;
+    let mut s = Session::new(&pdoc, doc.clone(), super::file_quirks(input, password))?;
     let pages = s.page_ids.len();
     let mut contents = Vec::with_capacity(pages);
     let mut untagged = vec![0; pages];
@@ -761,7 +761,7 @@ pub fn auto_tag(input: &Path, password: Option<&str>, language: Option<&str>, ou
     if tags::is_tagged(&prev) {
         bail!("the document is already tagged");
     }
-    let mut s = Session::new(&pdoc, prev.clone())?;
+    let mut s = Session::new(&pdoc, prev.clone(), super::file_quirks(input, password))?;
     let pages = s.page_ids.len().min(pdoc.pages().len() as usize);
     let mut report = AutoTagReport::default();
 
@@ -771,7 +771,7 @@ pub fn auto_tag(input: &Path, password: Option<&str>, language: Option<&str>, ou
     let mut margins: HashMap<String, HashSet<usize>> = HashMap::new();
     for p in 0..pages {
         let ppage = pdoc.pages().get(p as PdfPageIndex)?;
-        let a = analyse(&ppage)?;
+        let a = analyse(&ppage, &s.quirks.clone())?;
         let pt = a.page_text();
         let tabs = tables::find_tables(&pdoc, &ppage, p, &a, &pt);
         let run_of_item: Vec<usize> = (0..a.runs.len()).filter(|r| !a.texts[*r].trim().is_empty()).collect();

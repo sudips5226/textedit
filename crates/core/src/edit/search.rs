@@ -564,7 +564,7 @@ pub fn spell_check(input: &Path, password: Option<&str>, page: Option<usize>, ig
         if page.is_some_and(|q| q != i) {
             continue;
         }
-        pages.push((i, super::analyse(&p)?));
+        pages.push((i, super::analyse(&p, &super::file_quirks(input, password))?));
     }
     // The document's language, for paragraphs too short to tell.
     let sample: String = pages.iter().flat_map(|(_, a)| a.paras.iter().map(|p| p.text.as_str())).take(200).collect::<Vec<_>>().join(" ");

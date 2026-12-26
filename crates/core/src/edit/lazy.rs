@@ -1175,6 +1175,32 @@ pub(crate) fn load_matching(path: &Path, password: Option<&str>, marker: &[u8], 
     Some(std::mem::take(&mut partial.base))
 }
 
+/// The dictionaries of `path` for which `test` holds, and the objects they
+/// refer to under `key` with all those use (stream data too), in a document
+/// that has nothing else but the page tree: like [`load_matching`] where
+/// one entry is wanted (a font's ToUnicode map, not its program). `None`
+/// when the file is to be loaded whole.
+pub(crate) fn load_matching_entry(path: &Path, password: Option<&str>, marker: &[u8], test: impl Fn(&Dictionary) -> bool, key: &[u8]) -> Option<Document> {
+    let mut partial = Partial::open(index(path, password)?, &[])?;
+    let index = partial.index.clone();
+    partial.with_reader(|p, reader| {
+        let mut wanted = Vec::new();
+        for id in index.objects_containing(reader, marker) {
+            let Some(o) = reader.get_dict(id) else { continue };
+            let Ok(d) = o.as_dict() else { continue };
+            if !test(d) {
+                continue;
+            }
+            if let Ok(r) = d.get(key).and_then(Object::as_reference) {
+                wanted.push(r);
+            }
+            p.base.objects.entry(id).or_insert(o);
+        }
+        p.load(reader, wanted)
+    });
+    Some(std::mem::take(&mut partial.base))
+}
+
 /// The index of `path`, kept for the next call while the file is unchanged.
 pub(crate) fn index(path: &Path, password: Option<&str>) -> Option<Arc<Index>> {
     static LAST: std::sync::Mutex<Option<Arc<Index>>> = std::sync::Mutex::new(None);

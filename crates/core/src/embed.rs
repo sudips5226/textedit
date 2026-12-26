@@ -77,15 +77,28 @@ fn stream_data(o: Option<&Object>) -> Option<Vec<u8>> {
     }
 }
 
-/// The codes of composite (Type0) fonts whose ToUnicode entry is empty
-/// (`<03f2> <>`), by font name. Writers that shape text with HarfBuzz
-/// (WeasyPrint) give a cluster's whole text to its first glyph and none to
-/// the others; PDFium then reports such a glyph as the character numbered
-/// like its code (U+03F2 "ϲ"), which the page does not show. Codes that
-/// another entry maps to that same character are left out.
-pub fn textless_codes(path: &Path, password: Option<&str>) -> HashMap<String, HashSet<u32>> {
+/// What a composite (Type0) font's ToUnicode map says about text PDFium
+/// reads wrongly. Writers that shape text with HarfBuzz (WeasyPrint) give a
+/// cluster's whole text to its first glyph and none to the others.
+#[derive(Clone, Debug, Default)]
+pub struct MapQuirks {
+    /// Codes the map gives no text (`<03f2> <>`): PDFium reports such a
+    /// glyph as the character numbered like its code (U+03F2 "ϲ"), which
+    /// the page does not show. Codes another entry maps to that same
+    /// character are left out.
+    pub textless: HashSet<u32>,
+    /// Texts of more than one character the map gives one code, when they
+    /// hold right-to-left letters: PDFium turns them round with the run
+    /// they stand in.
+    pub clusters: HashSet<String>,
+}
+
+/// The [`MapQuirks`] of a file's composite fonts, by font name (only fonts
+/// that have some).
+pub fn unicode_quirks(path: &Path, password: Option<&str>) -> HashMap<String, MapQuirks> {
     let is_type0 = |d: &lopdf::Dictionary| matches!(d.get(b"Subtype"), Ok(Object::Name(n)) if n == b"Type0") && d.has(b"ToUnicode");
-    let doc = match crate::edit::lazy::load_matching(path, password, b"ToUnicode", is_type0) {
+    // The fonts and their maps, not their programs.
+    let doc = match crate::edit::lazy::load_matching_entry(path, password, b"ToUnicode", is_type0, b"ToUnicode") {
         Some(doc) => doc,
         None => {
             let Ok(bytes) = std::fs::read(path) else { return HashMap::default() };
@@ -97,22 +110,37 @@ pub fn textless_codes(path: &Path, password: Option<&str>) -> HashMap<String, Ha
             doc
         }
     };
-    let mut out: HashMap<String, HashSet<u32>> = HashMap::default();
+    quirks_of(&doc)
+}
+
+/// The [`MapQuirks`] of the composite fonts among a document's objects.
+pub fn quirks_of(doc: &Document) -> HashMap<String, MapQuirks> {
+    let rtl = |c: char| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF);
+    let mut out: HashMap<String, MapQuirks> = HashMap::default();
     for object in doc.objects.values() {
         let Some(font) = as_dict(Some(object)) else { continue };
-        if name_of(dict_get(&doc, font, b"Subtype")) != Some(b"Type0") {
+        if name_of(dict_get(doc, font, b"Subtype")) != Some(b"Type0") {
             continue;
         }
-        let Some(cmap) = stream_data(dict_get(&doc, font, b"ToUnicode")).map(|d| parse_cmap(&d)) else { continue };
+        let Some(cmap) = stream_data(dict_get(doc, font, b"ToUnicode")).map(|d| parse_cmap(&d)) else { continue };
         let shown: HashSet<u32> = cmap.values().flat_map(|t| t.chars()).map(|c| c as u32).collect();
-        let empty: HashSet<u32> = cmap.iter().filter(|(code, text)| text.is_empty() && !shown.contains(code)).map(|(code, _)| *code).collect();
-        if empty.is_empty() {
+        let textless: HashSet<u32> = cmap.iter().filter(|(code, text)| text.is_empty() && !shown.contains(code)).map(|(code, _)| *code).collect();
+        let clusters: HashSet<String> = cmap.values().filter(|t| t.chars().count() > 1 && t.chars().any(rtl)).cloned().collect();
+        if textless.is_empty() && clusters.is_empty() {
             continue;
         }
-        let name = name_of(dict_get(&doc, font, b"BaseFont")).map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default();
-        out.entry(name).or_default().extend(empty);
+        let name = name_of(dict_get(doc, font, b"BaseFont")).map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default();
+        let q = out.entry(name).or_default();
+        q.textless.extend(textless);
+        q.clusters.extend(clusters);
     }
     out
+}
+
+/// The codes of composite fonts whose ToUnicode entry is empty, by font
+/// name (see [`MapQuirks::textless`]).
+pub fn textless_codes(path: &Path, password: Option<&str>) -> HashMap<String, HashSet<u32>> {
+    unicode_quirks(path, password).into_iter().filter(|(_, q)| !q.textless.is_empty()).map(|(name, q)| (name, q.textless)).collect()
 }
 
 /// Reads all embedded font programs of a PDF (Type 1 and CFF ones rebuilt as
@@ -1118,6 +1146,12 @@ mod tests {
         // 0x41 stays: another glyph's text is "A" (U+0041), so PDFium's
         // character for it may be real.
         assert_eq!(got, vec![0x3, 0x3f2]);
+        let path = std::env::temp_dir().join(format!("pdf2word-quirks-{}.pdf", std::process::id()));
+        doc.save(&path).unwrap();
+        let quirks = unicode_quirks(&path, None);
+        let _ = std::fs::remove_file(&path);
+        let clusters = &quirks["DWGDXP+TimesNewRoman"].clusters;
+        assert!(clusters.contains("حَبيبي ") && clusters.len() == 1);
     }
 
     #[test]
