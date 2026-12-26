@@ -179,7 +179,9 @@ def text_scores(orig, conv):
 
 
 def render(pdf, outdir, prefix, pages=None, dpi=36, limit=10):
-    cmd = ["pdftoppm", "-q", "-gray", "-r", str(dpi), "-png"]
+    # The crop box is the page a viewer shows (pdftoppm renders the media box
+    # unless told otherwise), as for the text, read with -cropbox.
+    cmd = ["pdftoppm", "-q", "-cropbox", "-gray", "-r", str(dpi), "-png"]
     first = 1
     if pages:
         a, _, b = pages.partition("-")

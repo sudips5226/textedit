@@ -196,6 +196,8 @@ impl<'a> Md<'a> {
             Block::Paragraph(p) if p.list.is_some() => self.list_item(p),
             Block::Paragraph(p) => self.paragraph(p),
             Block::Table(t) => self.table(t),
+            // Annotations drawn on the page are left out, as on the page itself.
+            Block::Picture(p) if p.overlay => {}
             Block::Picture(p) => {
                 self.gap();
                 let s = self.picture(p);

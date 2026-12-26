@@ -26,10 +26,10 @@ tables (`.xlsx`).
 | Styles | **paragraph styles** built from the document: Normal from the body text, Heading 1–6, Caption, Footnote Text, TOC 1–3 and recurring formats; runs only carry what differs from their style, so restyling the document in Word works |
 | Structure | multi-column layouts (recursive XY-cut, reading order preserved); **Word lists** (bullets, numbers, letters, roman numerals, nested levels) instead of typed markers; **headers and footers** from repeated page tops/bottoms, with **PAGE/NUMPAGES fields**, a distinct first page, even/odd pages of two-sided layouts, roman-numbered front matter and chapter openings without header; **running heads** (the chapter or section title beside the page number) become **STYLEREF fields** that follow the headings, or else headers of their own page by page; **footnotes** whose markers appear in the text |
 | Navigation | the **PDF outline** sets heading levels and bookmarks (Word's navigation pane mirrors it); **links inside the document** become hyperlinks to bookmarks; **tables of contents** become TOC paragraphs with dot leaders, links to the headings and a TOC field Word can update |
-| Review & forms | sticky notes and commented markup become **Word comments** (author, date); highlight, underline, squiggly and strike-out annotations format the text they cover, in **their own colours** (highlights as shading, coloured and wavy underlines); **free-text notes become text boxes** with their font, colour, fill and border, editable in Word; callouts, ink, shapes and stamps are kept as transparent pictures over the page; **form fields** (text, check boxes, radio buttons, lists) become **content controls** with their values |
+| Review & forms | sticky notes and commented markup become **Word comments** (author, date); highlight, underline, squiggly and strike-out annotations format the text they cover, in **their own colours** (highlights as shading, coloured and wavy underlines); **free-text notes become text boxes** with their font, colour, fill and border, editable in Word; callouts, ink, shapes and stamps are kept as transparent pictures over the page (on a framed box or table cell they are anchored in it, so they move with it); **form fields** (text, check boxes, radio buttons, lists) become **content controls** with their values |
 | Scripts | **right-to-left** Hebrew and Arabic (visual → logical order, mirrored brackets, Arabic presentation forms and lam-alef ligatures normalised, bidi paragraphs and tables, **Word lists** with numbers, bullets, Hebrew or Arabic letters and nested levels, indented from the right); **rotated text** and **vertical East Asian text** as positioned text boxes |
 | Equations | maths fonts (TeX, Cambria Math, STIX …) become **native Word equations (OMML)**: fractions, radicals, sums/integrals with limits, super/subscripts, inline and display; **matrices** and **case distinctions** become Word matrices inside growing delimiters, and the lines of an **aligned block** (`align`) one equation with the lines lined up at their relation signs |
-| Tables | ruled tables with merged cells (row/column spans), per-edge borders, cell shading; **booktabs tables** (horizontal rules only); whitespace-aligned tables (invoices, statements) with per-column alignment; a distinct first row repeats as **header row** on every page |
+| Tables | ruled tables with merged cells (row/column spans), per-edge borders, cell shading; **framed, shaded boxes** stay boxes (not a highlight on their text), with a picture beside their text kept in its place instead of on lines of its own; **booktabs tables** (horizontal rules only); whitespace-aligned tables (invoices, statements) with per-column alignment; a distinct first row repeats as **header row** on every page |
 | Graphics | embedded raster images (PNG/JPEG); **simple vector charts and diagrams as editable shapes and text boxes** (with the picture as fallback), other figures rasterised with their labels; background images/watermarks behind text; pictures with text flowing beside them; text inside pictures becomes their **alternative text** |
 | Pages | page size and orientation per page, margins derived from content, one section per page so pages stay aligned (or one continuous flow, see below) |
 | Scans | Tesseract OCR with per-letter boxes and baselines, **several pages recognised in parallel**; scans are **straightened** (skew) and **turned upright** (sideways or upside-down pages); the OCR **language is detected** from the document; **bold** (stroke width), **italic** (slant) and **font class** (serif / sans / monospace → Times New Roman / Arial / Courier New) from the letter shapes; colour, bullet repair, **table rulings and underlines recovered from pixels**, pictures cropped from the scan; **signatures, handwriting and stamps stay pictures** (the scrawl OCR misreads as words is told from print and kept as it was scanned); PDFs that already carry an invisible OCR text layer reuse it; scanned PDFs can also be **made searchable** in place: an invisible text layer over the untouched scan, and **edited**: changed words are rewritten in the scanned picture, in the installed font that **looks most like the scan's** (measured from the letters' ink) |
@@ -1005,6 +1005,8 @@ other systems use `update` to make your own.
 plus the fixtures): each document is converted in flow and exact mode, the
 DOCX is rendered back to PDF with LibreOffice and compared with the original
 (rendered ink, words seen on the pages, reading order, page count, line breaks).
+Both the ink and the words are taken from the crop box: the part of the page
+a viewer shows, which is what the converter converts.
 
 ```sh
 python3 tools/eval.py fetch                                 # download the corpus
@@ -1272,6 +1274,10 @@ notes, all comments).
   not apply to them.
 * **Figures** become editable shapes only when they consist of paths and
   horizontal labels (no images, shadings or rotated text); clipping is ignored.
+* **Turned pages.** A page that the PDF turns for display (`/Rotate`) but
+  whose text is written upright is converted as it is written: the Word page
+  has the unturned size, with the text upright, instead of turning with the
+  page as a viewer shows it.
 * **Annotations.** Strike-out colours are not kept (Word strikes in the text
   colour); free-text callouts are kept as pictures, with their arrows. Some
   viewers (LibreOffice among them) draw every underline in the text colour.

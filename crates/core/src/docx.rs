@@ -137,6 +137,8 @@ struct Writer {
     sections: usize,
     control_id: usize,
     bookmark_id: usize,
+    /// A picture has a paragraph of its own (the PictureLine style is needed).
+    picture_lines: bool,
 }
 
 const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
@@ -171,6 +173,7 @@ impl Writer {
             sections: 0,
             control_id: 0,
             bookmark_id: 0,
+            picture_lines: false,
         }
     }
 
@@ -838,17 +841,20 @@ impl Writer {
         self.next_drawing += 1;
         let (cx, cy) = (emu(pic.width.max(1.0)), emu(pic.height.max(1.0)));
         let g = self.graphic_xml(pic, id);
-        let wrap = if behind || pic.overlay { "<wp:wrapNone/>".to_string() } else { r#"<wp:wrapSquare wrapText="bothSides"/>"#.to_string() };
+        let wrap = if behind || pic.overlay || pic.cell_offset.is_some() { "<wp:wrapNone/>".to_string() } else { r#"<wp:wrapSquare wrapText="bothSides"/>"#.to_string() };
         // Overlays (graphic annotations) stack above everything else.
         let rh_base = if pic.overlay { 251700000 } else { 251658240 };
         let bd = if behind { 1 } else { 0 };
-        let x = emu(pic.bbox.x0);
-        let y = emu(dy.unwrap_or(pic.bbox.y0));
-        let vrel = if dy.is_some() { "paragraph" } else { "page" };
+        // In a table cell: from the cell's left edge and from the line at its
+        // top that holds the picture.
+        let (hrel, x, vrel, y) = match pic.cell_offset {
+            Some((dx, dy)) => ("column", emu(dx), "paragraph", emu(dy - crate::layout::CELL_ANCHOR_LINE)),
+            None => ("page", emu(pic.bbox.x0), if dy.is_some() { "paragraph" } else { "page" }, emu(dy.unwrap_or(pic.bbox.y0))),
+        };
         let descr = alt_attr(pic);
         let frame = move |g: &str, id: usize| {
             format!(
-                r#"<w:drawing><wp:anchor distT="0" distB="0" distL="57150" distR="57150" simplePos="0" relativeHeight="{rh}" behindDoc="{bd}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>{x}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="{vrel}"><wp:posOffset>{y}</wp:posOffset></wp:positionV><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>{wrap}<wp:docPr id="{id}" name="Picture {id}"{descr}/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>{g}</wp:anchor></w:drawing>"#,
+                r#"<w:drawing><wp:anchor distT="0" distB="0" distL="57150" distR="57150" simplePos="0" relativeHeight="{rh}" behindDoc="{bd}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="{hrel}"><wp:posOffset>{x}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="{vrel}"><wp:posOffset>{y}</wp:posOffset></wp:positionV><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>{wrap}<wp:docPr id="{id}" name="Picture {id}"{descr}/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>{g}</wp:anchor></w:drawing>"#,
                 rh = rh_base + id,
             )
         };
@@ -917,11 +923,15 @@ impl Writer {
     }
 
     fn picture_paragraph(&mut self, out: &mut String, pic: &Picture) {
-        let run = self.inline_picture_run(pic);
+        // A 1-point font for the line (the style for LibreOffice, the marks
+        // for Word): the line is the picture's height, not a line of text (a
+        // small picture would otherwise take a whole line).
+        self.picture_lines = true;
+        let run = self.inline_picture_run(pic).replacen("<w:r>", r#"<w:r><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr>"#, 1);
         let jc = if pic.align == Align::Center { "center" } else { "left" };
         let _ = write!(
             out,
-            r#"<w:p><w:pPr><w:spacing w:before="{}" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="{}"/><w:jc w:val="{jc}"/></w:pPr>{run}</w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="PictureLine"/><w:spacing w:before="{}" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="{}"/><w:jc w:val="{jc}"/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr>{run}</w:p>"#,
             tw(pic.space_before),
             tw(pic.indent)
         );
@@ -1004,7 +1014,23 @@ impl Writer {
                 }
                 out.push_str("</w:tcPr>");
                 let mut wrote_para = false;
-                for b in &cell.blocks {
+                // Pictures floating in the cell, in a thin line at its top.
+                let floats = cell.blocks.iter().take_while(|b| matches!(b, Block::Picture(p) if p.cell_offset.is_some())).count();
+                if floats > 0 {
+                    let mut runs = String::new();
+                    for b in &cell.blocks[..floats] {
+                        if let Block::Picture(p) = b {
+                            runs.push_str(&self.anchored_picture_run(p, p.behind_text));
+                        }
+                    }
+                    let _ = write!(
+                        out,
+                        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{}" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr>{runs}</w:p>"#,
+                        tw(crate::layout::CELL_ANCHOR_LINE)
+                    );
+                    wrote_para = true;
+                }
+                for b in &cell.blocks[floats..] {
                     self.flow_block(out, b);
                     wrote_para = !matches!(b, Block::Table(_));
                 }
@@ -1334,7 +1360,7 @@ fn style_rpr(d: &StyleDef, normal: Option<&StyleDef>) -> String {
     r
 }
 
-fn styles_xml(st: &DocStructure, default_font: &str, default_size: f32) -> String {
+fn styles_xml(st: &DocStructure, default_font: &str, default_size: f32, picture_lines: bool) -> String {
     let normal = st.styles.iter().find(|d| d.id == "Normal");
     let (font, size) = normal.map(|n| (n.font.as_str(), n.size)).unwrap_or((default_font, default_size));
     let f = esc(font);
@@ -1383,6 +1409,9 @@ fn styles_xml(st: &DocStructure, default_font: &str, default_size: f32) -> Strin
     }
     if st.header.is_some() || st.footer.is_some() {
         s.push_str(r#"<w:style w:type="paragraph" w:styleId="Header"><w:name w:val="header"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/></w:style><w:style w:type="paragraph" w:styleId="Footer"><w:name w:val="footer"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/></w:style>"#);
+    }
+    if picture_lines {
+        s.push_str(r#"<w:style w:type="paragraph" w:styleId="PictureLine"><w:name w:val="Picture line"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/><w:semiHidden/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:style>"#);
     }
     s.push_str("</w:styles>");
     s
@@ -1815,7 +1844,7 @@ pub fn write_docx<W: Write + Seek>(out: W, pages: &[PageLayout], meta: &DocMeta,
     drop(body);
     zip.write_all(b"</w:body></w:document>")?;
     zip.start_file("word/styles.xml", deflate)?;
-    zip.write_all(styles_xml(st, &default_font, 11.0).as_bytes())?;
+    zip.write_all(styles_xml(st, &default_font, 11.0, w.picture_lines).as_bytes())?;
     zip.start_file("word/settings.xml", deflate)?;
     zip.write_all(settings.as_bytes())?;
     zip.start_file("word/fontTable.xml", deflate)?;
@@ -1877,5 +1906,82 @@ mod tests {
             assert!(doc.contains("<w:hyperlink"));
             assert_eq!(doc.matches("<w:sectPr>").count(), 2);
         }
+    }
+
+    fn parts(page: &PageLayout, mode: LayoutMode) -> (String, String) {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        write_docx(&mut buf, std::slice::from_ref(page), &DocMeta::default(), mode).unwrap();
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(buf.into_inner())).unwrap();
+        let mut doc = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut doc).unwrap();
+        let mut styles = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("word/styles.xml").unwrap(), &mut styles).unwrap();
+        (doc, styles)
+    }
+
+    fn picture(bbox: Rect) -> Picture {
+        Picture {
+            data: ImageData { bytes: std::sync::Arc::from(&b"png"[..]), ext: "png", px_width: 20, px_height: 20 },
+            width: bbox.width(),
+            height: bbox.height(),
+            bbox,
+            indent: 0.0,
+            space_before: 0.0,
+            align: Align::Left,
+            behind_text: false,
+            overlay: false,
+            cell_offset: None,
+            vector: None,
+            alt: None,
+        }
+    }
+
+    #[test]
+    fn pictures_float_in_their_table_cell() {
+        let text = Paragraph {
+            inlines: vec![Inline::Text { text: "top left".into(), style: TextStyle::default(), link: None, pdf_width: 0.0, pdf_tracking: 0.0 }],
+            line_pitch: Some(14.0),
+            n_lines: 1,
+            font_size: 12.0,
+            first_baseline: 46.0,
+            bbox: Rect::new(56.0, 36.0, 101.0, 48.0),
+            ..Default::default()
+        };
+        let mut note = picture(Rect::new(52.0, 30.0, 58.0, 36.0));
+        note.overlay = true;
+        note.cell_offset = Some((2.0, 2.0));
+        let mut figure = picture(Rect::new(123.0, 32.0, 138.0, 50.0));
+        figure.cell_offset = Some((73.0, 4.0));
+        let cell = Cell { blocks: vec![Block::Picture(note), Block::Picture(figure), Block::Paragraph(text)], col_span: 1, ..Default::default() };
+        let table = Table { col_widths: vec![90.0], rows: vec![Row { cells: vec![cell], ..Default::default() }], bbox: Rect::new(50.0, 28.0, 140.0, 54.0), ..Default::default() };
+        let page = PageLayout { width: 612.0, height: 792.0, blocks: vec![Block::Table(table)], ..Default::default() };
+        for mode in [LayoutMode::Flow, LayoutMode::Exact] {
+            let (doc, styles) = parts(&page, mode);
+            let cell = &doc[doc.find("<w:tc>").unwrap()..doc.find("</w:tc>").unwrap()];
+            // One thin line at the top of the cell holds both pictures, placed
+            // from the cell's left edge and that line, then the cell's text.
+            let line = &cell[cell.find("<w:p>").unwrap()..cell.find("</w:p>").unwrap()];
+            assert!(line.contains(r#"<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>"#), "{line}");
+            assert_eq!(line.matches("<wp:anchor ").count(), 2, "{mode:?}");
+            assert_eq!(line.matches(r#"layoutInCell="1""#).count(), 2);
+            assert_eq!(line.matches("<wp:wrapNone/>").count(), 2);
+            assert!(line.contains(r#"<wp:positionH relativeFrom="column"><wp:posOffset>25400</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>12700</wp:posOffset></wp:positionV>"#), "{line}");
+            assert!(line.contains(r#"<wp:positionH relativeFrom="column"><wp:posOffset>927100</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>38100</wp:posOffset></wp:positionV>"#), "{line}");
+            assert!(cell.find("top left").unwrap() > cell.find("</w:p>").unwrap());
+            // No picture has a paragraph of its own here.
+            assert!(!styles.contains("PictureLine"));
+        }
+    }
+
+    #[test]
+    fn picture_lines_are_as_high_as_the_picture() {
+        let page = PageLayout { width: 612.0, height: 792.0, blocks: vec![Block::Picture(picture(Rect::new(72.0, 72.0, 80.0, 80.0)))], ..Default::default() };
+        let (doc, styles) = parts(&page, LayoutMode::Flow);
+        // A 1-point font, by style (LibreOffice) and by the marks (Word): a
+        // small picture does not take a whole line of text.
+        assert!(styles.contains(r#"<w:style w:type="paragraph" w:styleId="PictureLine"><w:name w:val="Picture line"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/><w:semiHidden/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:style>"#));
+        let p = &doc[doc.find("<w:p>").unwrap()..doc.find("</w:p>").unwrap()];
+        assert!(p.starts_with(r#"<w:p><w:pPr><w:pStyle w:val="PictureLine"/>"#), "{p}");
+        assert!(p.contains(r#"<w:r><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr><w:drawing><wp:inline"#), "{p}");
     }
 }

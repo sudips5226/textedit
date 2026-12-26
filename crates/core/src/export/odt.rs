@@ -244,6 +244,8 @@ impl<'a> Odt<'a> {
                 }
             }
             Block::Table(t) => self.table(t),
+            // Annotations drawn on the page are left out, as on the page itself.
+            Block::Picture(p) if p.overlay => {}
             Block::Picture(p) => self.picture(p),
             Block::Rule(_) => self.out.push_str(r#"<text:p text:style-name="Horizontal_20_Line"/>"#),
         }

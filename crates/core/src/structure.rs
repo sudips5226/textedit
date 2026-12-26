@@ -558,7 +558,11 @@ fn replace_with_field(blocks: &mut [Block], target: &str, kind: FieldKind) -> bo
 
 /// Height the blocks take when written (paragraph lines, rows, pictures).
 pub fn blocks_height(blocks: &[Block]) -> f32 {
-    blocks
+    // Pictures floating in a table cell take no lines, only the thin line
+    // that holds them.
+    let anchor_line = if blocks.iter().any(|b| matches!(b, Block::Picture(p) if p.cell_offset.is_some())) { crate::layout::CELL_ANCHOR_LINE } else { 0.0 };
+    anchor_line
+        + blocks
         .iter()
         .map(|b| match b {
             Block::Paragraph(p) => p.space_before + p.space_after + p.n_lines.max(1) as f32 * p.line_pitch.unwrap_or(1.2 * p.font_size.max(1.0)),
@@ -569,10 +573,11 @@ pub fn blocks_height(blocks: &[Block]) -> f32 {
                         .map(|r| r.height.max(r.cells.iter().map(|c| blocks_height(&c.blocks)).fold(0.0, f32::max)))
                         .sum::<f32>()
             }
+            Block::Picture(p) if p.cell_offset.is_some() => 0.0,
             Block::Picture(p) => p.space_before + p.height,
             Block::Rule(r) => r.space_before + r.width.max(1.0),
         })
-        .sum()
+        .sum::<f32>()
 }
 
 /// Header/footer tables with a single cell are unwrapped: their border-less

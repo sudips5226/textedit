@@ -183,6 +183,16 @@ fn build_segments(raw: &RawPage) -> Vec<Seg> {
     segs
 }
 
+/// Height of the line at the top of a table cell that holds the pictures
+/// floating in it.
+pub const CELL_ANCHOR_LINE: f32 = 1.0;
+
+/// A picture beside text rather than above or below it: it shares the
+/// text's height and hardly any of its width.
+fn beside(text: &Rect, pic: &Rect) -> bool {
+    text.v_overlap(pic) > 0.3 * pic.height().min(text.height()) && text.h_overlap(pic) < 0.5 * pic.width()
+}
+
 // ---------------------------------------------------------------------------
 // Decorations: underline / strike-through / highlight from vector graphics
 // ---------------------------------------------------------------------------
@@ -192,11 +202,15 @@ fn apply_decorations(raw: &mut RawPage) {
     let mut used_boxes = vec![false; raw.boxes.len()];
     let mut new_styles: Vec<(usize, TextStyle)> = Vec::new();
     // A highlight hugs its text; a box reaching far beyond the text it holds
-    // is a cell or band background and stays a box.
+    // is a cell or band background and stays a box, and so does a box with a
+    // frame around it.
     let hugs: Vec<bool> = raw
         .boxes
         .iter()
         .map(|b| {
+            if framed(&b.bbox, &raw.rules) {
+                return false;
+            }
             // Horizontal coverage of the box by its text (word gaps bridged).
             let mut spans: Vec<(f32, f32, f32)> = raw
                 .glyphs
@@ -275,6 +289,21 @@ fn apply_decorations(raw: &mut RawPage) {
         k += 1;
         keep
     });
+}
+
+/// Whether a rule runs along each of the box's four edges (most of its
+/// length, within the rule's width of the edge).
+fn framed(b: &Rect, rules: &[Rule]) -> bool {
+    let edge = |horizontal: bool, at: f32, from: f32, to: f32| {
+        rules.iter().any(|r| {
+            if horizontal != (r.orientation == RuleOrientation::Horizontal) {
+                return false;
+            }
+            let (pos, a, z) = if horizontal { (r.bbox.cy(), r.bbox.x0, r.bbox.x1) } else { (r.bbox.cx(), r.bbox.y0, r.bbox.y1) };
+            (pos - at).abs() <= 1.0 + r.width && z.min(to) - a.max(from) >= 0.8 * (to - from)
+        })
+    };
+    edge(true, b.y0, b.x0, b.x1) && edge(true, b.y1, b.x0, b.x1) && edge(false, b.x0, b.y0, b.y1) && edge(false, b.x1, b.y0, b.y1)
 }
 
 // ---------------------------------------------------------------------------
@@ -937,6 +966,11 @@ struct Emitter<'a> {
     tables: &'a [RuledTable],
     equations: &'a [crate::math::DisplayEquation],
     floating: Vec<Picture>,
+    /// Pictures of the page that float on their own (annotations,
+    /// backgrounds), by index into the page's images.
+    floated: &'a [bool],
+    /// Annotations that a table cell holds instead of the page.
+    claimed: Vec<bool>,
     detect_tables: bool,
 }
 
@@ -1586,10 +1620,7 @@ impl Emitter<'_> {
                         ItemKind::Image(im) => {
                             let img = &self.raw().images[im];
                             // Text beside the picture → float it with square wrapping.
-                            let beside_text = text_bbox.is_some_and(|tb| {
-                                tb.v_overlap(&img.bbox) > 0.3 * img.bbox.height().min(tb.height())
-                                    && tb.h_overlap(&img.bbox) < 0.5 * img.bbox.width()
-                            });
+                            let beside_text = text_bbox.is_some_and(|tb| beside(&tb, &img.bbox));
                             let pic = self.picture(im, frame, cursor);
                             if beside_text {
                                 let mut pic = pic;
@@ -1668,8 +1699,69 @@ impl Emitter<'_> {
             align,
             behind_text: img.behind_text,
             overlay: false,
+            cell_offset: None,
             vector: img.vector.clone(),
             alt: img.alt.clone(),
+        }
+    }
+
+    /// The text and pictures of a table cell, top to bottom. Pictures that
+    /// float on their own (annotations, backgrounds) are not repeated in it,
+    /// and a picture on the cell's text lines floats in the cell at its place
+    /// instead of taking lines of its own (which would stretch the cell).
+    fn fill_cell(&mut self, cell_segs: &[usize], rect: Rect, cframe: Frame, cur: &mut Cursor, blocks: &mut Vec<Block>) {
+        let raw: &RawPage = self.ctx.raw;
+        let text_bbox = Rect::union_all(cell_segs.iter().map(|&s| &self.ctx.segs[s].bbox));
+        enum Unit {
+            Para(Box<Paragraph>),
+            Pic(usize),
+        }
+        let mut units: Vec<(f32, Unit)> = self.paragraphs(cell_segs, cframe).into_iter().map(|p| (p.bbox.y0, Unit::Para(Box::new(p)))).collect();
+        for (ii, img) in raw.images.iter().enumerate() {
+            if !rect.contains_point(img.bbox.cx(), img.bbox.cy()) {
+                continue;
+            }
+            let b = img.bbox;
+            if img.overlay {
+                // An annotation on the cell, drawn over it: anchored in the
+                // cell, it moves with it and is not painted over by it.
+                self.claimed[ii] = true;
+                let mut pic = self.picture(ii, cframe, cur);
+                pic.overlay = true;
+                pic.cell_offset = Some((b.x0 - rect.x0, b.y0 - rect.y0));
+                pic.space_before = 0.0;
+                blocks.push(Block::Picture(pic));
+                continue;
+            }
+            if self.floated[ii] {
+                continue;
+            }
+            if let Some(tb) = text_bbox.filter(|tb| tb.v_overlap(&b) > 0.3 * b.height().min(tb.height())) {
+                let mut pic = self.picture(ii, cframe, cur);
+                pic.cell_offset = Some((b.x0 - rect.x0, b.y0 - rect.y0));
+                // Under most of the text: behind it.
+                pic.behind_text = tb.intersection(&b).area() > 0.5 * tb.area();
+                pic.space_before = 0.0;
+                blocks.push(Block::Picture(pic));
+                continue;
+            }
+            units.push((b.y0, Unit::Pic(ii)));
+        }
+        if !blocks.is_empty() {
+            // The line that holds them.
+            cur.y += CELL_ANCHOR_LINE;
+        }
+        units.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, u) in units {
+            match u {
+                Unit::Para(p) => self.place_paragraph(*p, cur, blocks),
+                Unit::Pic(ii) => {
+                    let b = raw.images[ii].bbox;
+                    let pic = self.picture(ii, cframe, cur);
+                    cur.y = cur.y.max(b.y0) + b.height();
+                    blocks.push(Block::Picture(pic));
+                }
+            }
         }
     }
 
@@ -1719,17 +1811,7 @@ impl Emitter<'_> {
                         .collect();
                     let cframe = Frame { x0: gc.rect.x0, x1: gc.rect.x1 };
                     let mut cur = Cursor { y: gc.rect.y0 };
-                    for p in self.paragraphs(&cell_segs, cframe) {
-                        self.place_paragraph(p, &mut cur, &mut cell.blocks);
-                    }
-                    // Images inside the cell.
-                    for (ii, img) in self.raw().images.iter().enumerate() {
-                        if gc.rect.contains_point(img.bbox.cx(), img.bbox.cy()) {
-                            let pic = self.picture(ii, cframe, &cur);
-                            cur.y = img.bbox.y1;
-                            cell.blocks.push(Block::Picture(pic));
-                        }
-                    }
+                    self.fill_cell(&cell_segs, gc.rect, cframe, &mut cur, &mut cell.blocks);
                 }
                 c += gc.col_span.max(1);
                 rows[r].cells.push(cell);
@@ -2531,9 +2613,15 @@ pub fn analyse_page(raw_in: &RawPage, opts: &LayoutOptions) -> PageLayout {
     // Background images (large, under a lot of text) float behind the text.
     let page_area = raw.width * raw.height;
     let mut floating: Vec<Picture> = Vec::new();
+    // The page image each floating picture comes from.
+    let mut floating_src: Vec<Option<usize>> = Vec::new();
     let mut image_items: Vec<usize> = Vec::new();
+    let mut floated = vec![true; raw.images.len()];
     for (i, img) in raw.images.iter().enumerate() {
         let text_inside = raw.glyphs.iter().filter(|g| img.bbox.contains_point(g.bbox.cx(), g.bbox.cy())).count();
+        if img.overlay || img.behind_text || (img.bbox.area() > 0.15 * page_area && text_inside > 20) {
+            floating_src.push(Some(i));
+        }
         if img.overlay {
             floating.push(Picture {
                 data: img.data.clone(),
@@ -2545,6 +2633,7 @@ pub fn analyse_page(raw_in: &RawPage, opts: &LayoutOptions) -> PageLayout {
                 align: Align::Left,
                 behind_text: false,
                 overlay: true,
+                cell_offset: None,
                 vector: None,
                 alt: None,
             });
@@ -2559,16 +2648,19 @@ pub fn analyse_page(raw_in: &RawPage, opts: &LayoutOptions) -> PageLayout {
                 align: Align::Left,
                 behind_text: true,
                 overlay: false,
+                cell_offset: None,
                 vector: None,
                 alt: None,
             });
         } else {
+            floated[i] = false;
             image_items.push(i);
         }
     }
 
     if let Some(bg) = raw.background {
         if let Some(data) = solid_png(bg) {
+            floating_src.insert(0, None);
             floating.insert(
                 0,
                 Picture {
@@ -2581,6 +2673,7 @@ pub fn analyse_page(raw_in: &RawPage, opts: &LayoutOptions) -> PageLayout {
                     align: Align::Left,
                     behind_text: true,
                     overlay: false,
+                    cell_offset: None,
                     vector: None,
                     alt: None,
                 },
@@ -2642,10 +2735,17 @@ pub fn analyse_page(raw_in: &RawPage, opts: &LayoutOptions) -> PageLayout {
 
     let ctx = Ctx { raw: &raw, segs: &segs, items: &items, body_size };
     let root = ctx.cut((0..items.len()).collect(), 0);
-    let mut em = Emitter { ctx, tables: &tables, equations: &equations, floating: Vec::new(), detect_tables: opts.detect_tables };
+    let mut em = Emitter { ctx, tables: &tables, equations: &equations, floating: Vec::new(), floated: &floated, claimed: vec![false; raw.images.len()], detect_tables: opts.detect_tables };
     let mut cursor = Cursor { y: 0.0 };
     let mut blocks = Vec::new();
     em.emit(&root, frame, &mut cursor, &mut blocks);
+    // Annotations held by a table cell are drawn there, not on the page.
+    let mut k = 0;
+    floating.retain(|_| {
+        let keep = floating_src[k].is_none_or(|i| !em.claimed[i]);
+        k += 1;
+        keep
+    });
     floating.extend(em.floating);
 
     // The first block's leading space becomes the top margin.
@@ -2906,6 +3006,77 @@ mod tests {
         let Block::Paragraph(p) = &page.blocks[0] else { panic!() };
         assert_eq!(p.plain_text(), "Invoice\tPage 1");
         assert_eq!(p.tabs.len(), 1);
+    }
+
+    /// A framed, shaded box with a picture beside its text and an annotation
+    /// drawn on it (a form's or a review's boxes).
+    fn framed_box_page() -> RawPage {
+        // The text covers most of the box's width, as a highlight's would.
+        let mut raw = page_with_text(&[("top left box", 56.0, 46.0, 12.0), ("Body text below the box.", 60.0, 300.0, 12.0)]);
+        let frame = Rect::new(50.0, 28.0, 140.0, 54.0);
+        raw.boxes.push(FilledBox { bbox: frame, color: Rgb(0, 255, 0) });
+        for (bbox, orientation) in [
+            (Rect::new(50.0, 27.5, 140.0, 28.5), RuleOrientation::Horizontal),
+            (Rect::new(50.0, 53.5, 140.0, 54.5), RuleOrientation::Horizontal),
+            (Rect::new(49.5, 28.0, 50.5, 54.0), RuleOrientation::Vertical),
+            (Rect::new(139.5, 28.0, 140.5, 54.0), RuleOrientation::Vertical),
+        ] {
+            raw.rules.push(Rule { bbox, orientation, color: Rgb::BLACK, width: 1.0 });
+        }
+        let image = |bbox: Rect, overlay: bool| RawImage {
+            bbox,
+            data: ImageData { bytes: std::sync::Arc::from(&b"png"[..]), ext: "png", px_width: 20, px_height: 20 },
+            behind_text: false,
+            overlay,
+            vector: None,
+            alt: None,
+        };
+        // A picture beside the text, on its line.
+        raw.images.push(image(Rect::new(123.0, 32.0, 138.0, 50.0), false));
+        // An annotation's drawing on the box.
+        raw.images.push(image(Rect::new(52.0, 30.0, 58.0, 36.0), true));
+        raw
+    }
+
+    fn boxes(blocks: &[Block]) -> Vec<&Table> {
+        let mut v = Vec::new();
+        for b in blocks {
+            if let Block::Table(t) = b {
+                if !t.layout_only {
+                    v.push(t);
+                }
+                for r in &t.rows {
+                    for c in &r.cells {
+                        v.extend(boxes(&c.blocks));
+                    }
+                }
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn framed_box_keeps_its_pictures_in_place() {
+        let layout = analyse_page(&framed_box_page(), &LayoutOptions::default());
+        let tables = boxes(&layout.blocks);
+        assert_eq!(tables.len(), 1, "the framed box is a one-cell table, not a highlight");
+        let cell = &tables[0].rows[0].cells[0];
+        assert_eq!(cell.shading, Some(Rgb(0, 255, 0)));
+        let pictures: Vec<&Picture> = cell.blocks.iter().filter_map(|b| if let Block::Picture(p) = b { Some(p) } else { None }).collect();
+        assert_eq!(pictures.len(), 2, "{:?}", texts(&cell.blocks));
+        // Both float in the cell at their place, before its text: the
+        // picture does not take lines of its own (stretching the box), and the
+        // annotation moves with the box.
+        assert!(matches!(cell.blocks[0], Block::Picture(_)) && matches!(cell.blocks[1], Block::Picture(_)));
+        let mut offsets: Vec<(f32, f32, bool)> = pictures.iter().map(|p| {
+            let (dx, dy) = p.cell_offset.expect("floats in the cell");
+            (dx, dy, p.overlay)
+        }).collect();
+        offsets.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(offsets, vec![(2.0, 2.0, true), (73.0, 4.0, false)]);
+        assert_eq!(texts(&cell.blocks), vec!["top left box".to_string()]);
+        // The annotation is drawn once: by the cell, not also by the page.
+        assert!(layout.floating.iter().all(|p| !p.overlay), "{:?}", layout.floating.iter().map(|p| p.bbox).collect::<Vec<_>>());
     }
 
     #[test]

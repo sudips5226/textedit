@@ -851,10 +851,15 @@ pub struct Picture {
     pub align: Align,
     /// Floating picture anchored at its absolute page position: behind the
     /// text (true) or with square text wrapping (false). Only used for
-    /// pictures in [`PageLayout::floating`].
+    /// pictures in [`PageLayout::floating`] and those with a `cell_offset`.
     pub behind_text: bool,
     /// Floating in front of the text without wrapping (graphic annotations).
     pub overlay: bool,
+    /// A picture on a table cell's text lines, floating at this offset from
+    /// the cell's top-left corner (in front of the text, or behind it when
+    /// `behind_text`) instead of taking lines of its own. Such pictures come
+    /// first in the cell.
+    pub cell_offset: Option<(f32, f32)>,
     /// Editable shapes (the picture is their fallback).
     pub vector: Option<Box<VectorDrawing>>,
     /// Alternative text (recognised text of the picture).
